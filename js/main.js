@@ -96,6 +96,15 @@ if (typeof ResizeObserver !== 'undefined') {
 }
 resizeCanvas();
 
+function syncWorldAspect() {
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width > 50 && rect.height > 50) {
+    const aspect = rect.width / rect.height;
+    world.worldH = 760;
+    world.worldW = clamp(Math.round(world.worldH * aspect), 1160, 2100);
+  }
+}
+
 // ---------- HIT TESTING ----------
 function findHeroAt(wx, wy, pad = 42) {
   for (let i = world.heroes.length - 1; i >= 0; i--) {
@@ -595,6 +604,9 @@ document.getElementById('btn-reset').addEventListener('click', () => {
   sfx.unlock();
   exitPlayAs();
   challenges.stop();
+  syncWorldAspect();
+  renderer.resetCamera();
+  updateZoomReadout();
   loadArena(world, world.arenaId, true);
   selectHero(null);
   world.fightMode = false;
@@ -630,6 +642,9 @@ for (const a of ARENAS) {
     sfx.unlock();
     exitPlayAs();
     challenges.stop();
+    syncWorldAspect();
+    renderer.resetCamera();
+    updateZoomReadout();
     loadArena(world, a.id, true);
     world.fightMode = false;
     document.getElementById('btn-fight').classList.remove('active');
@@ -655,6 +670,9 @@ for (const ch of CHALLENGE_OPTS) {
   b.addEventListener('click', () => {
     sfx.unlock();
     exitPlayAs();
+    syncWorldAspect();
+    renderer.resetCamera();
+    updateZoomReadout();
     if (ch.id === 'stop') {
       challenges.stop();
       loadArena(world, world.arenaId, true);
@@ -872,9 +890,11 @@ function renderChallengeHud() {
 }
 
 // ---------- BOOT & MAIN LOOP ----------
-loadArena(world, 'city', true);
 renderDockContent();
 resizeCanvas();
+syncWorldAspect();
+loadArena(world, 'city', true);
+updateZoomReadout();
 
 // Expose tiny debug hook for automated QA
 window.__JESSE_SANDBOX__ = { world, uiState, challenges, loadArena, enterPlayAs, exitPlayAs, triggerPower };

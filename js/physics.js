@@ -271,8 +271,8 @@ export class Prop {
 export class PhysicsWorld {
   constructor(sfx) {
     this.sfx = sfx;
-    this.worldW = 1360;
-    this.worldH = 780;
+    this.worldW = 1480;
+    this.worldH = 760;
     this.gravity = 0.58;
     this.baseGravity = 0.58;
     this.zeroG = false;
