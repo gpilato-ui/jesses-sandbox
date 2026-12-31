@@ -57,47 +57,48 @@ export class Hero {
     this.canFly = !!config.canFly || ['repulsor', 'flight', 'laser', 'frost', 'portal'].includes(config.power1) || ['repulsor', 'flight'].includes(config.power2);
     this.isBoss = !!config.isBoss;
 
-    const s = this.scale;
+    const s = this.scale * 1.28;
+    this.renderScale = s;
     const m = s * s;
 
-    // 12-node articulated skeleton
+    // 12-node articulated skeleton (scaled up for heroic detail & presence)
     // Order: 0:head, 1:neck, 2:chest, 3:pelvis, 4:lElbow, 5:lHand, 6:rElbow, 7:rHand, 8:lKnee, 9:lFoot, 10:rKnee, 11:rFoot
     this.nodes = [
-      new Node(x, y - 58 * s, 14 * s, 1.1 * m),       // 0 head
-      new Node(x, y - 42 * s, 7 * s, 0.8 * m),        // 1 neck
-      new Node(x, y - 24 * s, 13 * s, 2.2 * m),       // 2 chest
-      new Node(x, y + 2 * s, 12 * s, 2.0 * m),        // 3 pelvis
-      new Node(x - 16 * s, y - 24 * s, 7 * s, 0.65 * m), // 4 lElbow
-      new Node(x - 26 * s, y - 10 * s, 8 * s, 0.6 * m),  // 5 lHand
-      new Node(x + 16 * s, y - 24 * s, 7 * s, 0.65 * m), // 6 rElbow
-      new Node(x + 26 * s, y - 10 * s, 8 * s, 0.6 * m),  // 7 rHand
-      new Node(x - 10 * s, y + 24 * s, 8 * s, 0.85 * m), // 8 lKnee
-      new Node(x - 12 * s, y + 46 * s, 9 * s, 1.0 * m),  // 9 lFoot
-      new Node(x + 10 * s, y + 24 * s, 8 * s, 0.85 * m), // 10 rKnee
-      new Node(x + 12 * s, y + 46 * s, 9 * s, 1.0 * m),  // 11 rFoot
+      new Node(x, y - 62 * s, 15 * s, 1.1 * m),          // 0 head
+      new Node(x, y - 44 * s, 8 * s, 0.8 * m),           // 1 neck
+      new Node(x, y - 24 * s, 15 * s, 2.2 * m),          // 2 chest
+      new Node(x, y + 4 * s, 13 * s, 2.0 * m),           // 3 pelvis
+      new Node(x - 18 * s, y - 24 * s, 8 * s, 0.65 * m), // 4 lElbow
+      new Node(x - 28 * s, y - 8 * s, 9 * s, 0.6 * m),   // 5 lHand
+      new Node(x + 18 * s, y - 24 * s, 8 * s, 0.65 * m), // 6 rElbow
+      new Node(x + 28 * s, y - 8 * s, 9 * s, 0.6 * m),   // 7 rHand
+      new Node(x - 11 * s, y + 26 * s, 9 * s, 0.85 * m), // 8 lKnee
+      new Node(x - 13 * s, y + 50 * s, 10 * s, 1.0 * m), // 9 lFoot
+      new Node(x + 11 * s, y + 26 * s, 9 * s, 0.85 * m), // 10 rKnee
+      new Node(x + 13 * s, y + 50 * s, 10 * s, 1.0 * m), // 11 rFoot
     ];
 
     this.bones = [
-      [0, 1, 16 * s, 1.0],  // head-neck
-      [1, 2, 18 * s, 1.0],  // neck-chest
-      [2, 3, 25 * s, 1.0],  // chest-pelvis
-      [1, 4, 21 * s, 0.95], // lUpperArm
-      [4, 5, 20 * s, 0.95], // lForearm
-      [1, 6, 21 * s, 0.95], // rUpperArm
-      [6, 7, 20 * s, 0.95], // rForearm
-      [3, 8, 24 * s, 1.0],  // lThigh
-      [8, 9, 24 * s, 1.0],  // lShin
-      [3, 10, 24 * s, 1.0], // rThigh
-      [10, 11, 24 * s, 1.0],// rShin
+      [0, 1, 18 * s, 1.0],  // head-neck
+      [1, 2, 20 * s, 1.0],  // neck-chest
+      [2, 3, 27 * s, 1.0],  // chest-pelvis
+      [1, 4, 23 * s, 0.95], // lUpperArm
+      [4, 5, 22 * s, 0.95], // lForearm
+      [1, 6, 23 * s, 0.95], // rUpperArm
+      [6, 7, 22 * s, 0.95], // rForearm
+      [3, 8, 25 * s, 1.0],  // lThigh
+      [8, 9, 25 * s, 1.0],  // lShin
+      [3, 10, 25 * s, 1.0], // rThigh
+      [10, 11, 25 * s, 1.0],// rShin
       // Structural braces prevent spine folding
-      [0, 2, 33 * s, 0.45],
-      [1, 3, 42 * s, 0.55],
+      [0, 2, 37 * s, 0.45],
+      [1, 3, 46 * s, 0.55],
     ];
 
-    // Flowing cape ribbon (4 cloth points)
+    // Flowing cape ribbon (5 cloth points for smooth realistic drapery)
     this.cape = [];
-    for (let i = 0; i < 4; i++) {
-      this.cape.push(new Node(x - i * 10 * s, y - 40 * s + i * 14 * s, 3, 0.12));
+    for (let i = 0; i < 5; i++) {
+      this.cape.push(new Node(x - i * 11 * s, y - 42 * s + i * 15 * s, 3, 0.12));
     }
 
     // State
@@ -270,8 +271,8 @@ export class Prop {
 export class PhysicsWorld {
   constructor(sfx) {
     this.sfx = sfx;
-    this.worldW = 1600;
-    this.worldH = 900;
+    this.worldW = 1360;
+    this.worldH = 780;
     this.gravity = 0.58;
     this.baseGravity = 0.58;
     this.zeroG = false;
@@ -741,16 +742,17 @@ export class PhysicsWorld {
 
       // Update flowing cape
       if (h.config.backGear === 'cape') {
+        const rs = h.renderScale || h.scale;
         const neck = h.neck;
-        h.cape[0].x = neck.x - h.facing * 5 * h.scale;
-        h.cape[0].y = neck.y + 2 * h.scale;
-        const capeLen = 15 * h.scale;
+        h.cape[0].x = neck.x - h.facing * 5 * rs;
+        h.cape[0].y = neck.y + 2 * rs;
+        const capeLen = 15 * rs;
         for (let i = 1; i < h.cape.length; i++) {
           const c = h.cape[i];
           const vx = clamp((c.x - c.ox) * 0.94, -18, 18);
           const vy = clamp((c.y - c.oy) * 0.94, -18, 18);
           c.ox = c.x; c.oy = c.y;
-          const wind = -h.facing * 0.35 + Math.sin(this.time * 6 + i) * 0.25;
+          const wind = -h.facing * 0.4 + Math.sin(this.time * 6 + i) * 0.25;
           c.x += (vx + wind) * stepScale;
           c.y += (vy + g * 0.65) * stepScale;
         }
@@ -782,7 +784,7 @@ export class PhysicsWorld {
   }
 
   _applyHeroBalanceAndControl(h, dt, stepScale) {
-    const s = h.scale;
+    const s = h.renderScale || h.scale;
     const head = h.head, neck = h.neck, chest = h.chest, pelvis = h.pelvis;
     const lFoot = h.lFoot, rFoot = h.rFoot;
 
@@ -791,7 +793,7 @@ export class PhysicsWorld {
     let supportY = null;
     for (const plat of this.platforms) {
       if (pelvis.x >= plat.x - 16 && pelvis.x <= plat.x + plat.w + 16) {
-        if (footY <= plat.y + 26 && footY >= plat.y - 36 * s) {
+        if (footY <= plat.y + 30 && footY >= plat.y - 44 * s) {
           if (supportY === null || plat.y < supportY) supportY = plat.y;
         }
       }
@@ -800,7 +802,7 @@ export class PhysicsWorld {
     if (supportY === null) {
       for (const p of this.props) {
         if (p.dead) continue;
-        if (Math.abs(pelvis.x - p.x) < p.halfW + 18 && footY <= p.y - p.halfH + 28 && footY >= p.y - p.halfH - 30 * s) {
+        if (Math.abs(pelvis.x - p.x) < p.halfW + 18 && footY <= p.y - p.halfH + 30 && footY >= p.y - p.halfH - 36 * s) {
           supportY = p.y - p.halfH;
           break;
         }
@@ -817,33 +819,33 @@ export class PhysicsWorld {
     // Upright spine stabilization (gentle PD forces — responsive, never stiff/glitchy)
     const kUpright = (hasWeb ? 0.08 : 0.22) * stepScale;
     const targetChestX = pelvis.x + (h.hovering ? h.moveX * 14 * s : 0);
-    const targetChestY = pelvis.y - 25 * s;
+    const targetChestY = pelvis.y - 27 * s;
     chest.x += (targetChestX - chest.x) * kUpright;
     chest.y += (targetChestY - chest.y) * kUpright;
 
     const targetHeadX = chest.x + (h.hovering ? h.moveX * 10 * s : h.facing * 2 * s);
-    const targetHeadY = chest.y - 34 * s;
+    const targetHeadY = chest.y - 38 * s;
     head.x += (targetHeadX - head.x) * kUpright * 1.1;
     head.y += (targetHeadY - head.y) * kUpright * 1.1;
 
     // Standing on ground/platform
     if (supportY !== null && !h.hovering && !hasWeb) {
-      const standPelvisY = supportY - 46 * s;
+      const standPelvisY = supportY - 50 * s;
       const errY = standPelvisY - pelvis.y;
-      pelvis.y += clamp(errY * 0.26, -12, 12) * stepScale;
+      pelvis.y += clamp(errY * 0.26, -14, 14) * stepScale;
       // Damp vertical bounce when standing
       const pvy = pelvis.y - pelvis.oy;
       pelvis.oy = pelvis.y - pvy * 0.78;
 
       // Walking / Running
       if (Math.abs(h.moveX) > 0.08) {
-        const speed = (6.8 + (1.2 - Math.min(1.1, s * 0.4))) * h.moveX;
+        const speed = (7.2 + (1.2 - Math.min(1.1, h.scale * 0.4))) * h.moveX;
         const moveImpulse = (speed - pelvis.vx) * 0.28 * stepScale;
         pelvis.x += moveImpulse;
         chest.x += moveImpulse * 0.9;
         h.walkPhase += dt * (11 + Math.abs(h.moveX) * 5);
-        const stride = 20 * s;
-        const lift = 14 * s;
+        const stride = 22 * s;
+        const lift = 15 * s;
         const txL = pelvis.x + Math.sin(h.walkPhase) * stride;
         const tyL = supportY - Math.max(0, Math.cos(h.walkPhase)) * lift - lFoot.r;
         const txR = pelvis.x + Math.sin(h.walkPhase + Math.PI) * stride;
@@ -854,7 +856,7 @@ export class PhysicsWorld {
         rFoot.y += (tyR - rFoot.y) * 0.34 * stepScale;
       } else {
         // Heroic wide stance
-        const stance = 15 * s;
+        const stance = 16 * s;
         lFoot.x += (pelvis.x - stance - lFoot.x) * 0.2 * stepScale;
         rFoot.x += (pelvis.x + stance - rFoot.x) * 0.2 * stepScale;
         // Damp horizontal slide
@@ -863,7 +865,7 @@ export class PhysicsWorld {
 
       // Jump!
       if (h.moveY < -0.45) {
-        const jumpForce = (15.5 + (h.config.power1 === 'gamma' ? 5.5 : 0)) * (h.scale > 1.2 ? 1.15 : 1);
+        const jumpForce = (16.5 + (h.config.power1 === 'gamma' ? 5.5 : 0)) * (h.scale > 1.2 ? 1.15 : 1);
         for (const n of h.nodes) n.setVel(n.vx + h.moveX * 2.5, -jumpForce);
         this.spawnParticles(pelvis.x, supportY - 4, '#ffffff', 6, 4);
       }
@@ -878,9 +880,9 @@ export class PhysicsWorld {
       // Trail legs neatly behind flight direction
       const trailX = -h.moveX * 16 * s - h.facing * 8 * s;
       lFoot.x += (pelvis.x + trailX - 7 * s - lFoot.x) * 0.18 * stepScale;
-      lFoot.y += (pelvis.y + 44 * s - lFoot.y) * 0.18 * stepScale;
+      lFoot.y += (pelvis.y + 48 * s - lFoot.y) * 0.18 * stepScale;
       rFoot.x += (pelvis.x + trailX + 7 * s - rFoot.x) * 0.18 * stepScale;
-      rFoot.y += (pelvis.y + 42 * s - rFoot.y) * 0.18 * stepScale;
+      rFoot.y += (pelvis.y + 46 * s - rFoot.y) * 0.18 * stepScale;
 
       if (Math.random() < 0.45) {
         const jetCol = h.config.accentColor || '#38bdf8';
@@ -906,14 +908,14 @@ export class PhysicsWorld {
     const ang = Math.atan2(h.aimY - chest.y, h.aimX - chest.x);
     const leadHand = h.facing > 0 ? h.rHand : h.lHand;
     const offHand = h.facing > 0 ? h.lHand : h.rHand;
-    const reach = 34 * s;
+    const reach = 38 * s;
     const targetLeadX = chest.x + Math.cos(ang) * reach;
     const targetLeadY = chest.y + Math.sin(ang) * reach;
     leadHand.x += (targetLeadX - leadHand.x) * 0.22 * stepScale;
     leadHand.y += (targetLeadY - leadHand.y) * 0.22 * stepScale;
 
-    const targetOffX = chest.x - h.facing * 20 * s;
-    const targetOffY = chest.y + 8 * s + Math.sin(this.time * 4 + h.id) * 4;
+    const targetOffX = chest.x - h.facing * 22 * s;
+    const targetOffY = chest.y + 10 * s + Math.sin(this.time * 4 + h.id) * 4;
     offHand.x += (targetOffX - offHand.x) * 0.16 * stepScale;
     offHand.y += (targetOffY - offHand.y) * 0.16 * stepScale;
   }

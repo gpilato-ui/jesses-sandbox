@@ -100,7 +100,8 @@ resizeCanvas();
 function findHeroAt(wx, wy, pad = 42) {
   for (let i = world.heroes.length - 1; i >= 0; i--) {
     const h = world.heroes[i];
-    let bestIdx = -1, bestD = pad * h.scale;
+    const rs = h.renderScale || h.scale;
+    let bestIdx = -1, bestD = pad * rs;
     for (let ni = 0; ni < h.nodes.length; ni++) {
       const n = h.nodes[ni];
       const d = dist(wx, wy, n.x, n.y);
@@ -171,7 +172,46 @@ function exitPlayAs() {
   updateStatusPill();
 }
 
-// ---------- CANVAS POINTER EVENTS ----------
+// ---------- CANVAS POINTER, PINCH-ZOOM & PAN EVENTS ----------
+const activePointers = new Map();
+let pinchState = null; // { dist, mx, my }
+
+// Prevent iOS Safari from pinching/zooming the outer browser page
+for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) {
+  document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
+}
+
+function updateZoomReadout() {
+  const btn = document.getElementById('btn-zoom-reset');
+  if (btn) btn.textContent = `${Math.round(renderer.camera.zoom * 100)}%`;
+}
+
+document.getElementById('btn-zoom-out').addEventListener('click', () => {
+  sfx.unlock();
+  renderer.setZoom(renderer.camera.zoom - 0.25, undefined, undefined, world);
+  updateZoomReadout();
+});
+document.getElementById('btn-zoom-in').addEventListener('click', () => {
+  sfx.unlock();
+  renderer.setZoom(renderer.camera.zoom + 0.25, undefined, undefined, world);
+  updateZoomReadout();
+});
+document.getElementById('btn-zoom-reset').addEventListener('click', () => {
+  sfx.unlock();
+  renderer.resetCamera();
+  updateZoomReadout();
+});
+
+canvas.addEventListener('wheel', (e) => {
+  e.preventDefault();
+  const rect = canvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+  const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
+  renderer.setZoom(renderer.camera.zoom * factor, sx, sy, world);
+  updateZoomReadout();
+}, { passive: false });
+
 function getCanvasPoint(e) {
   const rect = canvas.getBoundingClientRect();
   return renderer.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
@@ -181,6 +221,25 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 canvas.addEventListener('pointerdown', (e) => {
   sfx.unlock();
+  const rect = canvas.getBoundingClientRect();
+  activePointers.set(e.pointerId, { x: e.clientX - rect.left, y: e.clientY - rect.top });
+
+  // Two-finger Pinch-to-Zoom & Pan! Cancel any single-finger grab/drag cleanly
+  if (activePointers.size === 2) {
+    const pts = [...activePointers.values()];
+    pinchState = {
+      dist: Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1,
+      mx: (pts[0].x + pts[1].x) * 0.5,
+      my: (pts[0].y + pts[1].y) * 0.5
+    };
+    activePointerId = null;
+    grabbedTarget = null;
+    linkStartAnchor = null;
+    uiState.dragLine = null;
+    canvas.setPointerCapture(e.pointerId);
+    return;
+  }
+
   const pt = getCanvasPoint(e);
   pointerWorld = pt;
   prevPointerWorld = { ...pt };
@@ -287,6 +346,25 @@ canvas.addEventListener('pointerdown', (e) => {
 });
 
 canvas.addEventListener('pointermove', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  if (activePointers.has(e.pointerId)) {
+    activePointers.set(e.pointerId, { x: e.clientX - rect.left, y: e.clientY - rect.top });
+  }
+
+  // Handle two-finger pinch zoom + pan
+  if (activePointers.size >= 2 && pinchState) {
+    const pts = [...activePointers.values()];
+    const newDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
+    const newMx = (pts[0].x + pts[1].x) * 0.5;
+    const newMy = (pts[0].y + pts[1].y) * 0.5;
+    const ratio = newDist / pinchState.dist;
+    renderer.panBy(newMx - pinchState.mx, newMy - pinchState.my, world);
+    renderer.setZoom(renderer.camera.zoom * ratio, newMx, newMy, world);
+    updateZoomReadout();
+    pinchState = { dist: newDist, mx: newMx, my: newMy };
+    return;
+  }
+
   const pt = getCanvasPoint(e);
   prevPointerWorld = { ...pointerWorld };
   pointerWorld = pt;
@@ -312,6 +390,9 @@ canvas.addEventListener('pointermove', (e) => {
 });
 
 function handlePointerEnd(e) {
+  activePointers.delete(e.pointerId);
+  if (activePointers.size < 2) pinchState = null;
+
   if (e.pointerId !== activePointerId) return;
   const pt = getCanvasPoint(e);
   activePointerId = null;

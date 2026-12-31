@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.png" />
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=2" />
 </head>
 <body>
   <div id="app">
@@ -42,6 +42,11 @@
       <canvas id="game-canvas" aria-label="Jesse's Superhero Physics Sandbox Canvas"></canvas>
 
       <div id="tool-hint">✋ Grab &amp; Fling — Drag &amp; throw anyone, or tap a hero to Play As!</div>
+      <div id="zoom-controls" aria-label="Camera Zoom">
+        <button id="btn-zoom-out" type="button" class="zoom-btn" title="Zoom Out" aria-label="Zoom Out">−</button>
+        <button id="btn-zoom-reset" type="button" class="zoom-btn zoom-fit" title="Fit Full Arena" aria-label="Fit Full Arena">100%</button>
+        <button id="btn-zoom-in" type="button" class="zoom-btn" title="Zoom In" aria-label="Zoom In">+</button>
+      </div>
       <div id="challenge-hud" class="hidden"></div>
       <div id="challenge-banner" class="hidden"></div>
 
@@ -183,6 +188,6 @@
     </div>
   </dialog>
 
-  <script type="module" src="js/main.js"></script>
+  <script type="module" src="js/main.js?v=2"></script>
 </body>
 </html>
