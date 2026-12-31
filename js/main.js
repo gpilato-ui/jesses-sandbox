@@ -7,7 +7,7 @@ import {
 } from './presets.js';
 import { triggerPower, updateTeamAI } from './powers.js';
 import { ARENAS, loadArena, ChallengeManager } from './arenas.js';
-import { ComicRenderer } from './renderer.js';
+import { ComicRenderer } from './renderer.js?v=4';
 import { HeroForge } from './forge.js';
 
 const canvas = document.getElementById('game-canvas');
