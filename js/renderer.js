@@ -1,7 +1,7 @@
 // Cinematic Realistic 2.5D Renderer for JESSE'S SANDBOX
 // Procedural surface textures, circular infinite parallax cityscape, smooth 35%-240% camera pan/zoom,
 // volumetric directional lighting, anatomical hero sculpting, rim highlights, and realistic fire/smoke FX.
-import { wrapX, wrapDelta } from './physics.js?v=5';
+import { wrapX, wrapDelta } from './physics.js?v=6';
 
 const EDGE_SHADOW = 'rgba(7, 11, 20, 0.58)';
 
@@ -139,9 +139,10 @@ export class ComicRenderer {
   setZoom(nextZoom, pivotSX, pivotSY, world) {
     const clamped = Math.max(0.35, Math.min(2.4, nextZoom));
     if (pivotSX !== undefined && pivotSY !== undefined && world) {
+      this.computeCamera(this.view.canvasW, this.view.canvasH, world);
       const before = this.screenToWorld(pivotSX, pivotSY);
       this.camera.zoom = clamped;
-      const v = this.computeCamera(this.view.canvasW, this.view.canvasH, world);
+      this.computeCamera(this.view.canvasW, this.view.canvasH, world);
       const after = this.screenToWorld(pivotSX, pivotSY);
       const ddx = before.x - after.x;
       const ddy = before.y - after.y;
@@ -149,13 +150,31 @@ export class ComicRenderer {
       this.camera.scrollX += ddx;
       this.camera.cy += ddy;
       this._clampVertical(world);
+      this.computeCamera(this.view.canvasW, this.view.canvasH, world);
     } else {
       this.camera.zoom = clamped;
       if (clamped <= 0.65 && world) {
         this.camera.cy += (world.worldH * 0.48 - this.camera.cy) * 0.35;
       }
       this._clampVertical(world);
+      if (world) this.computeCamera(this.view.canvasW, this.view.canvasH, world);
     }
+  }
+
+  pinchZoomAndPan(zoomFactor, prevMx, prevMy, nextMx, nextMy, world) {
+    if (!world) return;
+    this.computeCamera(this.view.canvasW, this.view.canvasH, world);
+    const anchor = this.screenToWorld(prevMx, prevMy);
+    this.camera.zoom = Math.max(0.35, Math.min(2.4, this.camera.zoom * zoomFactor));
+    const scale = this.view.baseScale * this.camera.zoom;
+    const newCx = anchor.x - (nextMx - this.view.canvasW * 0.5) / scale;
+    const newCy = anchor.y - (nextMy - this.view.canvasH * 0.5) / scale;
+    const ddx = newCx - this.camera.cx;
+    this.camera.cx = wrapX(this.camera.cx + ddx, world.worldW);
+    this.camera.scrollX += ddx;
+    this.camera.cy = newCy;
+    this._clampVertical(world);
+    this.computeCamera(this.view.canvasW, this.view.canvasH, world);
   }
 
   panByScreen(dxScreen, dyScreen, world) {
@@ -166,6 +185,7 @@ export class ComicRenderer {
     this.camera.scrollX += dxW;
     this.camera.cy += dyW;
     this._clampVertical(world);
+    if (world) this.computeCamera(this.view.canvasW, this.view.canvasH, world);
   }
 
   setPanVelocity(vxScreen, vyScreen) {
@@ -184,6 +204,7 @@ export class ComicRenderer {
         this.camera.scrollX = world.worldW * 0.5;
       }
       this.camera.cy = world.worldH * 0.52;
+      this.computeCamera(this.view.canvasW, this.view.canvasH, world);
     }
   }
 
@@ -580,71 +601,80 @@ export class ComicRenderer {
 
   _drawPlatforms(ctx, world, vis, tex) {
     for (const p of world.platforms) {
-      ctx.save();
       if (p.kind !== 'ground') {
-        const sx = this._wrapShift(p.x + p.w * 0.5, world);
-        ctx.translate(sx, 0);
-      }
-      if (p.kind === 'girder') {
-        // Photorealistic painted weathered structural steel I-beam
-        const g = ctx.createLinearGradient(p.x, p.y, p.x, p.y + p.h);
-        g.addColorStop(0, '#fbbf24'); g.addColorStop(0.2, '#b45309');
-        g.addColorStop(0.75, '#78350f'); g.addColorStop(1, '#3b1806');
-        ctx.fillStyle = g;
-        ctx.fillRect(p.x, p.y, p.w, p.h);
-        ctx.fillStyle = tex.brushed;
-        ctx.fillRect(p.x, p.y, p.w, p.h);
-        ctx.fillStyle = 'rgba(255, 245, 210, 0.48)'; ctx.fillRect(p.x, p.y, p.w, 3);
-        ctx.fillStyle = 'rgba(15, 23, 42, 0.58)'; ctx.fillRect(p.x, p.y + p.h - 4, p.w, 4);
-        ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)'; ctx.lineWidth = 2.4;
-        ctx.beginPath();
-        for (let x = p.x; x < p.x + p.w - 18; x += 28) {
-          ctx.moveTo(x, p.y + 4); ctx.lineTo(x + 28, p.y + p.h - 4);
-          ctx.moveTo(x + 28, p.y + 4); ctx.lineTo(x, p.y + p.h - 4);
-        }
-        ctx.stroke();
-        ctx.strokeStyle = EDGE_SHADOW; ctx.lineWidth = 1.5;
-        ctx.strokeRect(p.x, p.y, p.w, p.h);
-      } else if (p.kind === 'roof') {
-        const g = ctx.createLinearGradient(p.x, p.y, p.x, p.y + p.h);
-        if (world.arenaId === 'carrier') {
-          g.addColorStop(0, '#64748b'); g.addColorStop(0.22, '#475569'); g.addColorStop(1, '#1e293b');
-        } else if (world.arenaId === 'moon') {
-          g.addColorStop(0, '#94a3b8'); g.addColorStop(0.3, '#64748b'); g.addColorStop(1, '#334155');
-        } else {
-          g.addColorStop(0, '#475569'); g.addColorStop(0.18, '#334155'); g.addColorStop(1, '#141e30');
-        }
-        ctx.fillStyle = g;
-        ctx.fillRect(p.x, p.y, p.w, p.h);
-        ctx.fillStyle = world.arenaId === 'carrier' ? tex.brushed : tex.concrete;
-        ctx.fillRect(p.x, p.y, p.w, p.h);
-
-        // Beveled concrete parapet / flight deck edge
-        ctx.fillStyle = world.arenaId === 'carrier' ? '#eab308' : '#cbd5e1';
-        ctx.fillRect(p.x, p.y, p.w, 6);
-        ctx.fillStyle = 'rgba(0,0,0,0.35)';
-        ctx.fillRect(p.x, p.y + 6, p.w, 4);
-
-        if (world.arenaId === 'carrier') {
-          ctx.fillStyle = 'rgba(248, 250, 252, 0.8)';
-          for (let rx = p.x + 50; rx < p.x + p.w - 70; rx += 96) ctx.fillRect(rx, p.y + 18, 48, 6);
-        } else if (world.arenaId === 'city') {
-          // Architectural windows with sunset glare
-          for (let wy = p.y + 24; wy < p.y + p.h - 22; wy += 36) {
-            for (let wx = p.x + 16; wx < p.x + p.w - 28; wx += 40) {
-              const wg = ctx.createLinearGradient(wx, wy, wx + 26, wy + 22);
-              wg.addColorStop(0, 'rgba(186, 230, 253, 0.32)');
-              wg.addColorStop(0.6, 'rgba(15, 23, 42, 0.65)');
-              wg.addColorStop(1, 'rgba(253, 186, 116, 0.28)');
-              ctx.fillStyle = wg;
-              ctx.fillRect(wx, wy, 26, 22);
-              ctx.strokeStyle = 'rgba(15,23,42,0.5)'; ctx.lineWidth = 1; ctx.strokeRect(wx, wy, 26, 22);
+        const baseSx = this._wrapShift(p.x + p.w * 0.5, world);
+        const offsets = world.circular ? [baseSx - world.worldW, baseSx, baseSx + world.worldW] : [baseSx];
+        for (const sx of offsets) {
+          const drawX = p.x + sx;
+          if (drawX + p.w < vis.left - 40 || drawX > vis.right + 40) continue;
+          ctx.save();
+          ctx.translate(sx, 0);
+          if (p.kind === 'girder') {
+            // Photorealistic painted weathered structural steel I-beam
+            const g = ctx.createLinearGradient(p.x, p.y, p.x, p.y + p.h);
+            g.addColorStop(0, '#fbbf24'); g.addColorStop(0.2, '#b45309');
+            g.addColorStop(0.75, '#78350f'); g.addColorStop(1, '#3b1806');
+            ctx.fillStyle = g;
+            ctx.fillRect(p.x, p.y, p.w, p.h);
+            ctx.fillStyle = tex.brushed;
+            ctx.fillRect(p.x, p.y, p.w, p.h);
+            ctx.fillStyle = 'rgba(255, 245, 210, 0.48)'; ctx.fillRect(p.x, p.y, p.w, 3);
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.58)'; ctx.fillRect(p.x, p.y + p.h - 4, p.w, 4);
+            ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)'; ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            for (let x = p.x; x < p.x + p.w - 18; x += 28) {
+              ctx.moveTo(x, p.y + 4); ctx.lineTo(x + 28, p.y + p.h - 4);
+              ctx.moveTo(x + 28, p.y + 4); ctx.lineTo(x, p.y + p.h - 4);
             }
+            ctx.stroke();
+            ctx.strokeStyle = EDGE_SHADOW; ctx.lineWidth = 1.5;
+            ctx.strokeRect(p.x, p.y, p.w, p.h);
+          } else if (p.kind === 'roof') {
+            const g = ctx.createLinearGradient(p.x, p.y, p.x, p.y + p.h);
+            if (world.arenaId === 'carrier') {
+              g.addColorStop(0, '#64748b'); g.addColorStop(0.22, '#475569'); g.addColorStop(1, '#1e293b');
+            } else if (world.arenaId === 'moon') {
+              g.addColorStop(0, '#94a3b8'); g.addColorStop(0.3, '#64748b'); g.addColorStop(1, '#334155');
+            } else {
+              g.addColorStop(0, '#475569'); g.addColorStop(0.18, '#334155'); g.addColorStop(1, '#141e30');
+            }
+            ctx.fillStyle = g;
+            ctx.fillRect(p.x, p.y, p.w, p.h);
+            ctx.fillStyle = world.arenaId === 'carrier' ? tex.brushed : tex.concrete;
+            ctx.fillRect(p.x, p.y, p.w, p.h);
+
+            // Beveled concrete parapet / flight deck edge
+            ctx.fillStyle = world.arenaId === 'carrier' ? '#eab308' : '#cbd5e1';
+            ctx.fillRect(p.x, p.y, p.w, 6);
+            ctx.fillStyle = 'rgba(0,0,0,0.35)';
+            ctx.fillRect(p.x, p.y + 6, p.w, 4);
+
+            if (world.arenaId === 'carrier') {
+              ctx.fillStyle = 'rgba(248, 250, 252, 0.8)';
+              for (let rx = p.x + 50; rx < p.x + p.w - 70; rx += 96) ctx.fillRect(rx, p.y + 18, 48, 6);
+            } else if (world.arenaId === 'city') {
+              // Architectural windows with sunset glare
+              for (let wy = p.y + 24; wy < p.y + p.h - 22; wy += 36) {
+                for (let wx = p.x + 16; wx < p.x + p.w - 28; wx += 40) {
+                  const wg = ctx.createLinearGradient(wx, wy, wx + 26, wy + 22);
+                  wg.addColorStop(0, 'rgba(186, 230, 253, 0.32)');
+                  wg.addColorStop(0.6, 'rgba(15, 23, 42, 0.65)');
+                  wg.addColorStop(1, 'rgba(253, 186, 116, 0.28)');
+                  ctx.fillStyle = wg;
+                  ctx.fillRect(wx, wy, 26, 22);
+                  ctx.strokeStyle = 'rgba(15,23,42,0.5)'; ctx.lineWidth = 1; ctx.strokeRect(wx, wy, 26, 22);
+                }
+              }
+            }
+            ctx.strokeStyle = EDGE_SHADOW; ctx.lineWidth = 1.6;
+            ctx.strokeRect(p.x, p.y, p.w, p.h);
           }
+          ctx.restore();
         }
-        ctx.strokeStyle = EDGE_SHADOW; ctx.lineWidth = 1.6;
-        ctx.strokeRect(p.x, p.y, p.w, p.h);
-      } else {
+        continue;
+      }
+      ctx.save();
+      {
         // Edge-to-Edge Textured Asphalt Street / Glossy Lab Floor / Lunar Regolith
         const gx = vis.left, gw = vis.w, gh = Math.max(p.h, vis.bottom - p.y + 20);
         const g = ctx.createLinearGradient(0, p.y, 0, p.y + 100);
@@ -1410,9 +1440,10 @@ export class ComicRenderer {
 // ---------- REALISTIC SOFT LAYERED CLOUDS ----------
 function drawRealisticClouds(ctx, W, offset, topCol, botCol, leftOffset = 0) {
   ctx.save();
-  const count = Math.max(6, Math.ceil(W / 270) + 1);
+  const span = W + 420;
+  const count = Math.max(6, Math.ceil(span / 270) + 1);
   for (let i = 0; i < count; i++) {
-    const cx = leftOffset + ((i * 290 + offset * (0.65 + (i % 3) * 0.35)) % (W + 360)) - 180;
+    const cx = leftOffset + wrapX(i * 290 + offset * (0.65 + (i % 3) * 0.35), span) - 210;
     const cy = 92 + (i % 3) * 140;
     const g = ctx.createLinearGradient(cx, cy - 48, cx, cy + 36);
     g.addColorStop(0, topCol);

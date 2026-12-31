@@ -1,14 +1,14 @@
 // Jesse's Sandbox — Main Game Controller (Circular Infinite Cityscape, Pinch/Pan/Zoom, Touch + Desktop)
 import { SoundEngine } from './audio.js';
-import { PhysicsWorld, dist, clamp, wrapX, wrapDelta } from './physics.js?v=5';
+import { PhysicsWorld, dist, clamp, wrapX, wrapDelta } from './physics.js?v=6';
 import {
   STARTER_HEROES, PROP_CATALOG, POWERS,
   loadCustomHeroes, saveCustomHeroes
 } from './presets.js';
-import { triggerPower, updateTeamAI } from './powers.js';
-import { ARENAS, loadArena, ChallengeManager } from './arenas.js?v=5';
-import { ComicRenderer } from './renderer.js?v=5';
-import { HeroForge } from './forge.js?v=5';
+import { triggerPower, updateTeamAI } from './powers.js?v=6';
+import { ARENAS, loadArena, ChallengeManager } from './arenas.js?v=6';
+import { ComicRenderer } from './renderer.js?v=6';
+import { HeroForge } from './forge.js?v=6';
 
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
@@ -35,9 +35,13 @@ let activePointerId = null;
 let dragStartWorld = null;
 let dragMoved = false;
 let grabbedTarget = null;
+let pendingTap = null; // { tool, sx, sy, wx, wy } — tap executes tool, drag >12px pans infinite city!
 let isPanningCamera = false;
 let lastPanScreen = null;
 let panVelScreen = { vx: 0, vy: 0 };
+let pinchVelScreen = { vx: 0, vy: 0 };
+let ignoreAfterPinch = false;
+let panHoldDir = 0; // -1 left, +1 right from ◀/▶ buttons
 let pointerWorld = { x: 2400, y: 420 };
 let prevPointerWorld = { x: 2400, y: 420 };
 let linkStartAnchor = null;
@@ -184,10 +188,11 @@ function exitPlayAs() {
 const activePointers = new Map();
 let pinchState = null; // { dist, mx, my }
 
-// Prevent iOS Safari from pinching/zooming the outer browser page
+// Prevent iOS Safari from pinching/zooming or hijacking canvas touch swipes
 for (const ev of ['gesturestart', 'gesturechange', 'gestureend']) {
   document.addEventListener(ev, (e) => e.preventDefault(), { passive: false });
 }
+canvas.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
 
 function updateZoomReadout() {
   const btn = document.getElementById('btn-zoom-reset');
@@ -210,11 +215,38 @@ document.getElementById('btn-zoom-reset').addEventListener('click', () => {
   updateZoomReadout();
 });
 
+function bindPanHold(btnId, dir) {
+  const btn = document.getElementById(btnId);
+  if (!btn) return;
+  const start = (e) => {
+    e.preventDefault();
+    sfx.unlock();
+    panHoldDir = dir;
+    renderer.camera.vx = 0;
+  };
+  const stop = () => {
+    if (panHoldDir === dir) {
+      panHoldDir = 0;
+      renderer.setPanVelocity(dir * -14, 0);
+    }
+  };
+  btn.addEventListener('pointerdown', start);
+  btn.addEventListener('pointerup', stop);
+  btn.addEventListener('pointercancel', stop);
+  btn.addEventListener('pointerleave', stop);
+}
+bindPanHold('btn-pan-left', -1);
+bindPanHold('btn-pan-right', 1);
+
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault();
   const rect = canvas.getBoundingClientRect();
   const sx = e.clientX - rect.left;
   const sy = e.clientY - rect.top;
+  if (Math.abs(e.deltaX) > Math.abs(e.deltaY) * 1.15 && !e.ctrlKey) {
+    renderer.panByScreen(-e.deltaX, 0, world);
+    return;
+  }
   const factor = e.deltaY < 0 ? 1.12 : 1 / 1.12;
   renderer.setZoom(renderer.camera.zoom * factor, sx, sy, world);
   updateZoomReadout();
@@ -225,6 +257,44 @@ function getCanvasPoint(e) {
   return renderer.screenToWorld(e.clientX - rect.left, e.clientY - rect.top);
 }
 
+function executeTapTool(tool, wx, wy) {
+  if (tool === 'spawnHero') {
+    const cfg = getAllHeroes().find(h => h.id === uiState.spawnHeroId);
+    if (cfg) {
+      const h = world.addHero(cfg, wx, wy);
+      selectHero(h.id);
+    }
+  } else if (tool === 'spawnProp') {
+    const spec = PROP_CATALOG.find(p => p.id === uiState.spawnPropId);
+    if (spec) {
+      world.addProp(spec, wx, wy);
+      sfx.pop();
+    }
+  } else if (tool === 'portal') {
+    world.placePortal(wx, wy, 0, -1);
+  } else if (tool === 'blackhole') {
+    world.spawnBlackHole(wx, wy);
+  } else if (tool === 'freeze') {
+    const hHit = findHeroAt(wx, wy, 44);
+    if (hHit) {
+      hHit.hero.frozen = !hHit.hero.frozen;
+      sfx.freeze();
+      world.spawnPopup(hHit.hero.x, hHit.hero.y - 30, hHit.hero.frozen ? 'FROZEN!' : 'THAWED!', '#38bdf8', 0.95);
+      renderHeroInspector();
+      return;
+    }
+    const pHit = findPropAt(wx, wy, 20);
+    if (pHit) {
+      pHit.frozen = !pHit.frozen;
+      sfx.freeze();
+    }
+  } else if (tool === 'blast') {
+    world.explode(wrapX(wx, world.worldW), wy, 210, 26, 48, 'KABOOM!');
+  }
+}
+
+const TAP_OR_PAN_TOOLS = new Set(['spawnHero', 'spawnProp', 'portal', 'blackhole', 'freeze', 'blast']);
+
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -234,7 +304,7 @@ canvas.addEventListener('pointerdown', (e) => {
   const sy = e.clientY - rect.top;
   activePointers.set(e.pointerId, { x: sx, y: sy });
 
-  // Two-finger Pinch-to-Zoom & Pan! Cancel any single-finger grab/drag cleanly
+  // Two-finger Pinch-to-Zoom & Infinite Pan! Cancel any pending tap/grab cleanly
   if (activePointers.size === 2) {
     const pts = [...activePointers.values()];
     pinchState = {
@@ -242,14 +312,22 @@ canvas.addEventListener('pointerdown', (e) => {
       mx: (pts[0].x + pts[1].x) * 0.5,
       my: (pts[0].y + pts[1].y) * 0.5
     };
+    pinchVelScreen = { vx: 0, vy: 0 };
+    ignoreAfterPinch = true;
+    pendingTap = null;
     activePointerId = null;
     grabbedTarget = null;
     isPanningCamera = false;
+    lastPanScreen = null;
     linkStartAnchor = null;
     uiState.dragLine = null;
-    canvas.setPointerCapture(e.pointerId);
+    renderer.camera.vx = 0;
+    renderer.camera.vy = 0;
+    try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
     return;
   }
+
+  if (ignoreAfterPinch || activePointers.size > 2) return;
 
   const pt = getCanvasPoint(e);
   pointerWorld = pt;
@@ -271,58 +349,24 @@ canvas.addEventListener('pointerdown', (e) => {
   }
 
   activePointerId = e.pointerId;
-  canvas.setPointerCapture(e.pointerId);
+  try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
   dragStartWorld = { ...pt };
   dragMoved = false;
+  pendingTap = null;
   isPanningCamera = false;
 
   const tool = uiState.tool;
 
-  if (tool === 'spawnHero') {
-    const cfg = getAllHeroes().find(h => h.id === uiState.spawnHeroId);
-    if (cfg) {
-      const h = world.addHero(cfg, pt.x, pt.y);
-      selectHero(h.id);
-    }
+  // Tap-to-spawn/act tools: tap executes on release; dragging >12px smoothly scrolls the infinite city!
+  if (TAP_OR_PAN_TOOLS.has(tool)) {
+    pendingTap = { tool, sx, sy, wx: pt.x, wy: pt.y };
+    lastPanScreen = { x: sx, y: sy };
+    panVelScreen = { vx: 0, vy: 0 };
+    renderer.camera.vx = 0;
+    renderer.camera.vy = 0;
     return;
   }
-  if (tool === 'spawnProp') {
-    const spec = PROP_CATALOG.find(p => p.id === uiState.spawnPropId);
-    if (spec) {
-      world.addProp(spec, pt.x, pt.y);
-      sfx.pop();
-    }
-    return;
-  }
-  if (tool === 'portal') {
-    world.placePortal(pt.x, pt.y, 0, -1);
-    return;
-  }
-  if (tool === 'blackhole') {
-    world.spawnBlackHole(pt.x, pt.y);
-    return;
-  }
-  if (tool === 'freeze') {
-    const hHit = findHeroAt(pt.x, pt.y, 44);
-    if (hHit) {
-      hHit.hero.frozen = !hHit.hero.frozen;
-      sfx.freeze();
-      world.spawnPopup(hHit.hero.x, hHit.hero.y - 30, hHit.hero.frozen ? 'FROZEN!' : 'THAWED!', '#38bdf8', 0.95);
-      renderHeroInspector();
-      return;
-    }
-    const pHit = findPropAt(pt.x, pt.y, 20);
-    if (pHit) {
-      pHit.frozen = !pHit.frozen;
-      sfx.freeze();
-      return;
-    }
-    return;
-  }
-  if (tool === 'blast') {
-    world.explode(wrapX(pt.x, world.worldW), pt.y, 210, 26, 48, 'KABOOM!');
-    return;
-  }
+
   if (tool === 'power') {
     let hero = getHeroById(uiState.selectedHeroId);
     if (!hero && world.heroes.length > 0) {
@@ -377,17 +421,33 @@ canvas.addEventListener('pointermove', (e) => {
     activePointers.set(e.pointerId, { x: sx, y: sy });
   }
 
-  // Handle two-finger pinch zoom + pan
+  // Handle atomic two-finger pinch-zoom + infinite pan!
   if (activePointers.size >= 2 && pinchState) {
     const pts = [...activePointers.values()];
     const newDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y) || 1;
     const newMx = (pts[0].x + pts[1].x) * 0.5;
     const newMy = (pts[0].y + pts[1].y) * 0.5;
     const ratio = newDist / pinchState.dist;
-    renderer.panByScreen(newMx - pinchState.mx, newMy - pinchState.my, world);
-    renderer.setZoom(renderer.camera.zoom * ratio, newMx, newMy, world);
+    const mdx = newMx - pinchState.mx;
+    const mdy = newMy - pinchState.my;
+    renderer.pinchZoomAndPan(ratio, pinchState.mx, pinchState.my, newMx, newMy, world);
+    pinchVelScreen = { vx: pinchVelScreen.vx * 0.4 + mdx * 0.6, vy: pinchVelScreen.vy * 0.4 + mdy * 0.6 };
     updateZoomReadout();
     pinchState = { dist: newDist, mx: newMx, my: newMy };
+    return;
+  }
+
+  // Upgrade a tap-tool drag (>12px) into smooth infinite cityscape scrolling!
+  if (pendingTap && e.pointerId === activePointerId) {
+    if (Math.hypot(sx - pendingTap.sx, sy - pendingTap.sy) > 12) {
+      pendingTap = null;
+      isPanningCamera = true;
+      const ddx = sx - lastPanScreen.x;
+      const ddy = sy - lastPanScreen.y;
+      renderer.panByScreen(ddx, ddy, world);
+      panVelScreen = { vx: ddx, vy: ddy };
+      lastPanScreen = { x: sx, y: sy };
+    }
     return;
   }
 
@@ -433,11 +493,25 @@ canvas.addEventListener('pointermove', (e) => {
 
 function handlePointerEnd(e) {
   activePointers.delete(e.pointerId);
-  if (activePointers.size < 2) pinchState = null;
+  if (pinchState && activePointers.size < 2) {
+    renderer.setPanVelocity(pinchVelScreen.vx, pinchVelScreen.vy);
+    pinchState = null;
+  }
+  if (activePointers.size === 0) {
+    ignoreAfterPinch = false;
+  }
 
   if (e.pointerId !== activePointerId) return;
   const pt = getCanvasPoint(e);
   activePointerId = null;
+
+  if (pendingTap) {
+    const tap = pendingTap;
+    pendingTap = null;
+    lastPanScreen = null;
+    executeTapTool(tap.tool, tap.wx, tap.wy);
+    return;
+  }
 
   if (isPanningCamera) {
     renderer.setPanVelocity(panVelScreen.vx, panVelScreen.vy);
@@ -942,6 +1016,14 @@ function loop(now) {
   resizeCanvas();
   applyGrabForce();
   applyPossessedControl();
+  if (!uiState.possessedHeroId) {
+    let camDir = panHoldDir;
+    if (keys.has('ArrowLeft') || keys.has('KeyA')) camDir = -1;
+    if (keys.has('ArrowRight') || keys.has('KeyD')) camDir = 1;
+    if (camDir !== 0) {
+      renderer.panByScreen(camDir * -18, 0, world);
+    }
+  }
   world.step(dt);
   renderer.stepCamera(world, getHeroById(uiState.possessedHeroId));
 

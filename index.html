@@ -12,7 +12,7 @@
   <link rel="manifest" href="manifest.webmanifest" />
   <link rel="icon" type="image/svg+xml" href="icon.svg" />
   <link rel="apple-touch-icon" href="icon.png" />
-  <link rel="stylesheet" href="style.css?v=5" />
+  <link rel="stylesheet" href="style.css?v=6" />
 </head>
 <body>
   <div id="app">
@@ -41,11 +41,13 @@
     <main id="stage-wrap">
       <canvas id="game-canvas" aria-label="Jesse's Superhero Physics Sandbox Canvas"></canvas>
 
-      <div id="tool-hint">✋ Grab &amp; Fling — Drag &amp; throw anyone, or tap a hero to Play As!</div>
-      <div id="zoom-controls" aria-label="Camera Zoom">
+      <div id="tool-hint">✋ Drag sky to scroll infinitely • Pinch to zoom • Drag heroes!</div>
+      <div id="zoom-controls" aria-label="Camera Scroll and Zoom">
+        <button id="btn-pan-left" type="button" class="zoom-btn" title="Scroll Left" aria-label="Scroll Left">◀</button>
         <button id="btn-zoom-out" type="button" class="zoom-btn" title="Zoom Out" aria-label="Zoom Out">−</button>
-        <button id="btn-zoom-reset" type="button" class="zoom-btn zoom-fit" title="Fit Full Arena" aria-label="Fit Full Arena">100%</button>
+        <button id="btn-zoom-reset" type="button" class="zoom-btn zoom-fit" title="Reset Zoom" aria-label="Reset Zoom">100%</button>
         <button id="btn-zoom-in" type="button" class="zoom-btn" title="Zoom In" aria-label="Zoom In">+</button>
+        <button id="btn-pan-right" type="button" class="zoom-btn" title="Scroll Right" aria-label="Scroll Right">▶</button>
       </div>
       <div id="challenge-hud" class="hidden"></div>
       <div id="challenge-banner" class="hidden"></div>
@@ -188,6 +190,6 @@
     </div>
   </dialog>
 
-  <script type="module" src="js/main.js?v=5"></script>
+  <script type="module" src="js/main.js?v=6"></script>
 </body>
 </html>
