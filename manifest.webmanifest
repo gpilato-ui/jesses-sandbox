@@ -1,0 +1,22 @@
+{
+  "name": "Jesse's Sandbox — Superhero Physics",
+  "short_name": "Jesse's Sandbox",
+  "description": "Build custom comic superheroes, unleash 12 wild superpowers, and smash destructible arenas!",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#090d16",
+  "theme_color": "#090d16",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
+    },
+    {
+      "src": "icon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

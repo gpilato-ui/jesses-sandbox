@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>JESSE'S SANDBOX — Comic Superhero Physics Game</title>
+  <meta name="description" content="Build custom Marvel-style superheroes, combine 12 wild superpowers, smash destructible comic cities, and battle villain bots in Jesse's Sandbox!" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Jesse's Sandbox" />
+  <meta name="theme-color" content="#090d16" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="apple-touch-icon" href="icon.png" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Top Comic HUD Bar -->
+    <header id="top-bar">
+      <div class="brand-badge">
+        <h1>⚡ JESSE'S SANDBOX</h1>
+      </div>
+
+      <div class="hud-group">
+        <button id="btn-fight" class="comic-btn fight-btn" title="Toggle Team AI Battle">⚔️ <span>FIGHT!</span></button>
+        <button id="btn-slowmo" class="comic-btn" title="Bullet-Time Slow Motion (T)">⏱️ <span>SLOW-MO</span></button>
+        <button id="btn-pause" class="comic-btn" title="Pause to Pose (P)">⏸️ <span>PAUSE</span></button>
+        <button id="btn-zerog" class="comic-btn" title="Toggle Zero Gravity">🌌 <span>ZERO-G</span></button>
+      </div>
+
+      <div class="hud-group">
+        <button id="btn-arena" class="comic-btn" title="Switch Arena">🗺️ <span>ARENA</span></button>
+        <button id="btn-challenges" class="comic-btn" title="Quick Challenges">🏆 <span>MODES</span></button>
+        <button id="btn-reset" class="comic-btn" title="Reset Arena">🔄 <span>RESET</span></button>
+        <button id="btn-mute" class="comic-btn icon-only" aria-label="Toggle Sound" title="Sound On/Off">🔊</button>
+      </div>
+    </header>
+
+    <!-- Main Interactive Physics Canvas Stage -->
+    <main id="stage-wrap">
+      <canvas id="game-canvas" aria-label="Jesse's Superhero Physics Sandbox Canvas"></canvas>
+
+      <div id="tool-hint">✋ Grab &amp; Fling — Drag &amp; throw anyone, or tap a hero to Play As!</div>
+      <div id="challenge-hud" class="hidden"></div>
+      <div id="challenge-banner" class="hidden"></div>
+
+      <!-- Floating Selected Hero Quick-Action Bar -->
+      <div id="hero-inspector" class="hidden" role="toolbar" aria-label="Hero Quick Actions"></div>
+
+      <!-- Play-As Direct Control Touch Overlay -->
+      <div id="play-overlay" class="hidden">
+        <div id="play-banner">
+          <span>🎮 PLAYING AS <strong id="play-hero-name">HERO</strong></span>
+          <button id="play-exit" type="button">EXIT</button>
+        </div>
+        <div id="joy-base" aria-label="Move Joystick">
+          <div id="joy-stick"></div>
+        </div>
+        <div id="play-actions">
+          <button id="play-jump" type="button" class="play-pad-btn jump"><span class="pb-ico">⬆️</span><span class="pb-lbl">JUMP</span></button>
+          <button id="play-p2" type="button" class="play-pad-btn p2"><span class="pb-ico">💥</span><span class="pb-lbl">P2</span></button>
+          <button id="play-p1" type="button" class="play-pad-btn p1"><span class="pb-ico">⚡</span><span class="pb-lbl">P1</span></button>
+        </div>
+      </div>
+    </main>
+
+    <!-- Bottom Collapsible Dock -->
+    <footer id="bottom-dock">
+      <div id="dock-header">
+        <div class="dock-tabs" role="tablist">
+          <button class="dock-tab active" data-tab="heroes" role="tab">🦸 HEROES</button>
+          <button class="dock-tab" data-tab="tools" role="tab">🛠️ POWERS &amp; TOOLS</button>
+          <button class="dock-tab" data-tab="props" role="tab">📦 PROPS &amp; GEAR</button>
+        </div>
+        <button id="dock-toggle" type="button" aria-label="Collapse or expand toolbox">▼</button>
+      </div>
+      <div id="dock-strip"></div>
+    </footer>
+  </div>
+
+  <!-- Popover Menus -->
+  <div id="arena-menu" class="popover-menu hidden" role="menu"></div>
+  <div id="challenge-menu" class="popover-menu hidden" role="menu"></div>
+
+  <!-- JESSE'S HERO FORGE MODAL -->
+  <dialog id="forge-dialog" aria-labelledby="forge-title">
+    <div class="forge-shell">
+      <div class="forge-header">
+        <h2 id="forge-title">✨ JESSE'S HERO FORGE</h2>
+        <button id="forge-close" type="button" class="comic-btn icon-only" aria-label="Close Hero Forge">✕</button>
+      </div>
+
+      <div class="forge-body">
+        <div class="forge-preview-col">
+          <canvas id="forge-preview" width="220" height="270"></canvas>
+          <button id="forge-randomize" type="button" class="comic-btn">🎲 Random Hero!</button>
+        </div>
+
+        <div class="forge-controls">
+          <div class="fg full">
+            <label for="forge-name">Hero Name</label>
+            <div class="name-row">
+              <input id="forge-name" type="text" maxlength="18" placeholder="COSMIC SPIDER" />
+              <button id="forge-random-name" type="button" class="comic-btn">🎲</button>
+            </div>
+          </div>
+
+          <div class="fg">
+            <label for="forge-team">Team</label>
+            <select id="forge-team">
+              <option value="hero">🦸 Hero (Blue)</option>
+              <option value="villain">😈 Villain (Red)</option>
+              <option value="neutral">🎯 Neutral</option>
+            </select>
+          </div>
+
+          <div class="fg">
+            <label for="forge-mask">Mask / Helmet</label>
+            <select id="forge-mask"></select>
+          </div>
+
+          <div class="fg">
+            <label for="forge-emblem">Chest Emblem</label>
+            <select id="forge-emblem"></select>
+          </div>
+
+          <div class="fg">
+            <label for="forge-back">Cape / Back Gear</label>
+            <select id="forge-back"></select>
+          </div>
+
+          <div class="fg">
+            <label for="forge-p1">⚡ Power 1</label>
+            <select id="forge-p1"></select>
+          </div>
+
+          <div class="fg">
+            <label for="forge-p2">💥 Power 2</label>
+            <select id="forge-p2"></select>
+          </div>
+
+          <div class="fg">
+            <label for="forge-size">Size &amp; Power (<span id="forge-size-val">100%</span>)</label>
+            <input id="forge-size" type="range" min="0.82" max="1.55" step="0.05" value="1" />
+          </div>
+
+          <div class="fg">
+            <label>Flight Ability</label>
+            <label class="check-row"><input id="forge-fly" type="checkbox" /> Can Hover &amp; Fly</label>
+          </div>
+
+          <div class="fg full">
+            <label>Main Suit Color</label>
+            <div class="color-row">
+              <input id="forge-c1" type="color" value="#e11d48" />
+              <div class="swatch-grid" data-swatches="primaryColor"></div>
+            </div>
+          </div>
+
+          <div class="fg full">
+            <label>Secondary / Cape Color</label>
+            <div class="color-row">
+              <input id="forge-c2" type="color" value="#1d4ed8" />
+              <div class="swatch-grid" data-swatches="secondaryColor"></div>
+            </div>
+          </div>
+
+          <div class="fg full">
+            <label>Energy / Glow Color</label>
+            <div class="color-row">
+              <input id="forge-c3" type="color" value="#facc15" />
+              <div class="swatch-grid" data-swatches="accentColor"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="forge-footer">
+        <span style="font-size:12px; color:#94a3b8; font-weight:700;">Saved automatically on this device!</span>
+        <button id="forge-save-spawn" type="button" class="comic-btn forge-save-btn">🚀 SAVE &amp; SPAWN HERO!</button>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
