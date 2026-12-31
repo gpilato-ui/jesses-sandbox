@@ -1,4 +1,4 @@
-// 4 Playable Arenas + Optional Quick Challenges (proportioned for heroic 1360x780 framing)
+// 4 Sprawling Circular Multi-District Arenas (4800px wide!) + Optional Quick Challenges
 import { PROP_CATALOG, STARTER_HEROES } from './presets.js';
 
 function propSpec(id) {
@@ -10,10 +10,10 @@ function heroSpec(id) {
 }
 
 export const ARENAS = [
-  { id: 'city', name: 'Metro City', icon: '🏙️', gravity: 0.58, openPit: false },
-  { id: 'lab', name: 'Hero Lab', icon: '🔬', gravity: 0.58, openPit: false },
-  { id: 'carrier', name: 'Sky Carrier', icon: '✈️', gravity: 0.56, openPit: true },
-  { id: 'moon', name: 'Lunar Crater', icon: '🌙', gravity: 0.19, openPit: false }
+  { id: 'city', name: 'Infinite Metro City', icon: '🏙️', gravity: 0.58, openPit: false },
+  { id: 'lab', name: 'Mega Hero Lab', icon: '🔬', gravity: 0.58, openPit: false },
+  { id: 'carrier', name: 'Sky Carrier Fleet', icon: '✈️', gravity: 0.56, openPit: true },
+  { id: 'moon', name: 'Lunar Horizon', icon: '🌙', gravity: 0.19, openPit: false }
 ];
 
 export function buildGlassTower(world, cx, floorY, stories = 3) {
@@ -39,6 +39,9 @@ export function buildGlassTower(world, cx, floorY, stories = 3) {
 export function loadArena(world, arenaId, withStarterCast = true) {
   const meta = ARENAS.find(a => a.id === arenaId) || ARENAS[0];
   world.clearDynamic();
+  world.worldW = 4800;
+  world.worldH = 820;
+  world.circular = true;
   world.arenaId = meta.id;
   world.arenaName = meta.name;
   world.baseGravity = meta.gravity;
@@ -48,85 +51,122 @@ export function loadArena(world, arenaId, withStarterCast = true) {
 
   const W = world.worldW;
   const H = world.worldH;
+  const C = W * 0.5; // 2400 = Downtown starting center!
 
   if (meta.id === 'city') {
-    // Street floor
-    world.platforms.push({ x: 0, y: H - 64, w: W, h: 90, kind: 'ground' });
-    // Flanking rooftops
-    world.platforms.push({ x: 0, y: H - 235, w: 235, h: 175, kind: 'roof' });
-    world.platforms.push({ x: W - 235, y: H - 255, w: 235, h: 195, kind: 'roof' });
-    // Overhead steel construction girders for awesome Web-Swinging!
-    world.platforms.push({ x: 220, y: 125, w: 260, h: 24, kind: 'girder' });
-    world.platforms.push({ x: W * 0.5 - 135, y: 95, w: 270, h: 24, kind: 'girder' });
-    world.platforms.push({ x: W - 480, y: 130, w: 260, h: 24, kind: 'girder' });
+    // Continuous endless street around the entire circular city
+    world.platforms.push({ x: -200, y: H - 64, w: W + 400, h: 120, kind: 'ground' });
 
-    // Central destructible glass-and-concrete skyscraper
-    buildGlassTower(world, W * 0.5, H - 64, 3);
-    // City cars & street props
-    world.addProp(propSpec('car'), W * 0.5 - 260, H - 96);
-    world.addProp(propSpec('car'), W * 0.5 + 260, H - 96);
-    world.addProp(propSpec('barrel'), 175, H - 265);
-    world.addProp(propSpec('crate'), W - 175, H - 285);
+    // --- DISTRICT 1: DOWNTOWN CENTER (x = 1800..3000, camera starts at 2400) ---
+    world.platforms.push({ x: C - 620, y: H - 245, w: 230, h: 185, kind: 'roof' });
+    world.platforms.push({ x: C + 390, y: H - 265, w: 230, h: 205, kind: 'roof' });
+    world.platforms.push({ x: C - 440, y: 120, w: 260, h: 24, kind: 'girder' });
+    world.platforms.push({ x: C - 130, y: 85, w: 260, h: 24, kind: 'girder' });
+    world.platforms.push({ x: C + 180, y: 125, w: 260, h: 24, kind: 'girder' });
+
+    buildGlassTower(world, C, H - 64, 3);
+    world.addProp(propSpec('car'), C - 255, H - 96);
+    world.addProp(propSpec('car'), C + 255, H - 96);
+    world.addProp(propSpec('barrel'), C - 455, H - 275);
+    world.addProp(propSpec('crate'), C + 455, H - 295);
+
+    // --- DISTRICT 2: WEST CONSTRUCTION CRANE YARD (x = 700..1700) ---
+    world.platforms.push({ x: 860, y: H - 210, w: 260, h: 150, kind: 'roof' });
+    world.platforms.push({ x: 760, y: 150, w: 340, h: 24, kind: 'girder' });
+    world.platforms.push({ x: 1240, y: 110, w: 340, h: 24, kind: 'girder' });
+    buildGlassTower(world, 1340, H - 64, 2);
+    world.addProp(propSpec('wrecking'), 1170, H - 102);
+    world.addProp(propSpec('bounce'), 1530, H - 76);
+    world.addProp(propSpec('barrel'), 960, H - 240);
+    world.addProp(propSpec('car'), 640, H - 96);
+
+    // --- DISTRICT 3: EAST MIDTOWN PLAZA & ROOFTOPS (x = 3100..4100) ---
+    world.platforms.push({ x: 3320, y: H - 310, w: 240, h: 250, kind: 'roof' });
+    world.platforms.push({ x: 3780, y: H - 220, w: 260, h: 160, kind: 'roof' });
+    world.platforms.push({ x: 3180, y: 105, w: 320, h: 24, kind: 'girder' });
+    world.platforms.push({ x: 3650, y: 145, w: 320, h: 24, kind: 'girder' });
+    buildGlassTower(world, 3650, H - 64, 2);
+    world.addProp(propSpec('bounce'), 3200, H - 76);
+    world.addProp(propSpec('car'), 4160, H - 96);
+    world.addProp(propSpec('barrel'), 3440, H - 340);
+
+    // --- DISTRICT 4: EXPRESS HIGHWAY OVERPASS (wraps seamlessly at x = 0 / 4800!) ---
+    world.platforms.push({ x: 180, y: H - 235, w: 360, h: 26, kind: 'girder' });
+    world.platforms.push({ x: 4280, y: H - 235, w: 360, h: 26, kind: 'girder' });
+    world.addProp(propSpec('car'), 340, H - 266);
+    world.addProp(propSpec('thruster'), 4440, H - 260);
+    world.addProp(propSpec('barrel'), 230, H - 96);
 
     if (withStarterCast) {
-      world.addHero(heroSpec('web-striker'), 310, H - 150);
-      world.addHero(heroSpec('iron-nova'), 105, H - 320);
-      world.addHero(heroSpec('drone-bot'), W - 310, H - 150);
-      world.addHero(heroSpec('venom-fang'), W - 105, H - 350);
+      // Downtown main cast
+      world.addHero(heroSpec('web-striker'), C - 320, H - 150);
+      world.addHero(heroSpec('iron-nova'), C - 510, H - 335);
+      world.addHero(heroSpec('drone-bot'), C + 320, H - 150);
+      world.addHero(heroSpec('venom-fang'), C + 510, H - 355);
+      // Outlying city heroes to discover when scrolling left/right!
+      world.addHero(heroSpec('gamma-titan'), 1180, H - 170);
+      world.addHero(heroSpec('thunderlord'), 3440, H - 400);
     }
   } else if (meta.id === 'lab') {
-    world.platforms.push({ x: 0, y: H - 64, w: W, h: 90, kind: 'ground' });
-    world.platforms.push({ x: 65, y: H - 235, w: 235, h: 24, kind: 'girder' });
-    world.platforms.push({ x: W - 300, y: H - 235, w: 235, h: 24, kind: 'girder' });
-    world.platforms.push({ x: W * 0.5 - 220, y: 155, w: 440, h: 22, kind: 'girder' });
-
-    world.addProp(propSpec('bounce'), 360, H - 76);
-    world.addProp(propSpec('bounce'), W - 360, H - 76);
-
-    buildGlassTower(world, W * 0.5, H - 64, 2);
-    world.addProp(propSpec('crate'), 160, H - 265);
-    world.addProp(propSpec('barrel'), W - 160, H - 265);
-    world.addProp(propSpec('thruster'), W * 0.5 - 150, H - 88);
+    world.platforms.push({ x: -200, y: H - 64, w: W + 400, h: 120, kind: 'ground' });
+    for (const bx of [800, 2400, 4000]) {
+      world.platforms.push({ x: bx - 520, y: H - 245, w: 235, h: 24, kind: 'girder' });
+      world.platforms.push({ x: bx + 285, y: H - 245, w: 235, h: 24, kind: 'girder' });
+      world.platforms.push({ x: bx - 220, y: 150, w: 440, h: 22, kind: 'girder' });
+      world.addProp(propSpec('bounce'), bx - 310, H - 76);
+      world.addProp(propSpec('bounce'), bx + 310, H - 76);
+      buildGlassTower(world, bx, H - 64, 2);
+      world.addProp(propSpec('crate'), bx - 410, H - 275);
+      world.addProp(propSpec('barrel'), bx + 410, H - 275);
+    }
+    world.addProp(propSpec('thruster'), C - 160, H - 88);
 
     if (withStarterCast) {
-      world.addHero(heroSpec('thunderlord'), 220, H - 155);
-      world.addHero(heroSpec('gamma-titan'), 470, H - 175);
-      world.addHero(heroSpec('crash-dummy'), W * 0.5, H - 380);
-      world.addHero(heroSpec('drone-bot'), W - 240, H - 155);
+      world.addHero(heroSpec('thunderlord'), C - 400, H - 155);
+      world.addHero(heroSpec('gamma-titan'), C - 220, H - 175);
+      world.addHero(heroSpec('crash-dummy'), C, H - 380);
+      world.addHero(heroSpec('drone-bot'), C + 360, H - 155);
+      world.addHero(heroSpec('star-sentinel'), 800, H - 380);
+      world.addHero(heroSpec('solar-optic'), 4000, H - 380);
     }
   } else if (meta.id === 'carrier') {
-    world.platforms.push({ x: 175, y: H - 90, w: W - 350, h: 46, kind: 'roof' });
-    world.platforms.push({ x: 250, y: 130, w: 280, h: 24, kind: 'girder' });
-    world.platforms.push({ x: W - 530, y: 130, w: 280, h: 24, kind: 'girder' });
-    world.platforms.push({ x: W * 0.5 - 155, y: H - 275, w: 310, h: 24, kind: 'girder' });
-
-    world.addProp(propSpec('barrel'), 390, H - 120);
-    world.addProp(propSpec('barrel'), W - 390, H - 120);
-    world.addProp(propSpec('crate'), W * 0.5 - 50, H - 305);
-    world.addProp(propSpec('crate'), W * 0.5 + 50, H - 305);
-    world.addProp(propSpec('car'), W * 0.5 + 140, H - 122);
+    // Three giant floating Sky Carrier decks linked by sky gaps!
+    for (const cx of [850, 2400, 3950]) {
+      world.platforms.push({ x: cx - 500, y: H - 92, w: 1000, h: 46, kind: 'roof' });
+      world.platforms.push({ x: cx - 420, y: 130, w: 280, h: 24, kind: 'girder' });
+      world.platforms.push({ x: cx + 140, y: 130, w: 280, h: 24, kind: 'girder' });
+      world.platforms.push({ x: cx - 155, y: H - 280, w: 310, h: 24, kind: 'girder' });
+      world.addProp(propSpec('barrel'), cx - 280, H - 124);
+      world.addProp(propSpec('barrel'), cx + 280, H - 124);
+      world.addProp(propSpec('crate'), cx - 50, H - 310);
+      world.addProp(propSpec('crate'), cx + 50, H - 310);
+      world.addProp(propSpec('car'), cx + 140, H - 124);
+    }
 
     if (withStarterCast) {
-      world.addHero(heroSpec('star-sentinel'), 310, H - 180);
-      world.addHero(heroSpec('solar-optic'), W * 0.5, H - 375);
-      world.addHero(heroSpec('drone-bot'), W - 320, H - 180);
-      world.addHero(heroSpec('drone-bot'), W - 230, H - 180);
+      world.addHero(heroSpec('star-sentinel'), C - 340, H - 180);
+      world.addHero(heroSpec('solar-optic'), C, H - 375);
+      world.addHero(heroSpec('drone-bot'), C + 320, H - 180);
+      world.addHero(heroSpec('iron-nova'), 850, H - 180);
+      world.addHero(heroSpec('venom-fang'), 3950, H - 180);
     }
   } else if (meta.id === 'moon') {
-    world.platforms.push({ x: 0, y: H - 64, w: W, h: 90, kind: 'ground' });
-    world.platforms.push({ x: 50, y: H - 220, w: 220, h: 30, kind: 'roof' });
-    world.platforms.push({ x: W - 270, y: H - 220, w: 220, h: 30, kind: 'roof' });
-    world.platforms.push({ x: W * 0.5 - 240, y: 135, w: 480, h: 20, kind: 'girder' });
-
-    buildGlassTower(world, W * 0.5, H - 64, 3);
-    world.addProp(propSpec('wrecking'), 450, H - 102);
-    world.addProp(propSpec('barrel'), W - 380, H - 94);
-    world.addProp(propSpec('bounce'), 315, H - 76);
+    world.platforms.push({ x: -200, y: H - 64, w: W + 400, h: 120, kind: 'ground' });
+    for (const mx of [900, 2400, 3900]) {
+      world.platforms.push({ x: mx - 540, y: H - 220, w: 220, h: 30, kind: 'roof' });
+      world.platforms.push({ x: mx + 320, y: H - 220, w: 220, h: 30, kind: 'roof' });
+      world.platforms.push({ x: mx - 240, y: 135, w: 480, h: 20, kind: 'girder' });
+      buildGlassTower(world, mx, H - 64, 3);
+      world.addProp(propSpec('wrecking'), mx - 230, H - 102);
+      world.addProp(propSpec('barrel'), mx + 260, H - 94);
+      world.addProp(propSpec('bounce'), mx - 350, H - 76);
+    }
 
     if (withStarterCast) {
-      world.addHero(heroSpec('portal-mage'), 160, H - 310);
-      world.addHero(heroSpec('cryo-zero'), 390, H - 155);
-      world.addHero(heroSpec('venom-fang'), W - 160, H - 320);
+      world.addHero(heroSpec('portal-mage'), C - 430, H - 310);
+      world.addHero(heroSpec('cryo-zero'), C - 240, H - 155);
+      world.addHero(heroSpec('venom-fang'), C + 430, H - 320);
+      world.addHero(heroSpec('web-striker'), 900, H - 460);
     }
   }
 }
@@ -155,7 +195,7 @@ export class ChallengeManager {
 
   start(mode) {
     const w = this.world;
-    const W = w.worldW;
+    const C = w.worldW * 0.5;
     const H = w.worldH;
     this.active = mode;
     this.score = 0;
@@ -166,42 +206,42 @@ export class ChallengeManager {
     if (mode === 'brawl') {
       loadArena(w, w.arenaId, false);
       const y = H - 165;
-      w.addHero(heroSpec('web-striker'), 270, y);
-      w.addHero(heroSpec('iron-nova'), 370, y - 90);
-      w.addHero(heroSpec('thunderlord'), 470, y);
-      w.addHero(heroSpec('venom-fang'), W - 470, y);
-      w.addHero(heroSpec('drone-bot'), W - 370, y - 90);
-      w.addHero(heroSpec('drone-bot'), W - 270, y);
+      w.addHero(heroSpec('web-striker'), C - 380, y);
+      w.addHero(heroSpec('iron-nova'), C - 280, y - 90);
+      w.addHero(heroSpec('thunderlord'), C - 180, y);
+      w.addHero(heroSpec('venom-fang'), C + 180, y);
+      w.addHero(heroSpec('drone-bot'), C + 280, y - 90);
+      w.addHero(heroSpec('drone-bot'), C + 380, y);
       w.fightMode = true;
       this.banner = '3v3 SUPERHERO BRAWL!';
     } else if (mode === 'waves') {
       loadArena(w, w.arenaId, false);
       const y = H - 165;
-      w.addHero(heroSpec('iron-nova'), 350, y);
-      w.addHero(heroSpec('web-striker'), 460, y);
+      w.addHero(heroSpec('iron-nova'), C - 280, y);
+      w.addHero(heroSpec('web-striker'), C - 170, y);
       w.fightMode = true;
       this._spawnWave(1);
       this.banner = 'ROBOT WAVE 1!';
     } else if (mode === 'tower') {
       loadArena(w, 'city', false);
       const floorY = H - 64;
-      buildGlassTower(w, W * 0.5 - 105, floorY, 3);
-      buildGlassTower(w, W * 0.5 + 105, floorY, 3);
-      w.addHero(heroSpec('gamma-titan'), 300, floorY - 140);
-      w.addHero(heroSpec('thunderlord'), 430, floorY - 120);
-      w.addHero(heroSpec('drone-bot'), W * 0.5 - 105, floorY - 470);
-      w.addHero(heroSpec('drone-bot'), W * 0.5 + 105, floorY - 470);
+      buildGlassTower(w, C - 115, floorY, 3);
+      buildGlassTower(w, C + 115, floorY, 3);
+      w.addHero(heroSpec('gamma-titan'), C - 360, floorY - 140);
+      w.addHero(heroSpec('thunderlord'), C - 240, floorY - 120);
+      w.addHero(heroSpec('drone-bot'), C - 115, floorY - 470);
+      w.addHero(heroSpec('drone-bot'), C + 115, floorY - 470);
       w.fightMode = false;
       this.timer = 30;
       this.banner = 'SMASH THE TWIN TOWERS! (30s)';
     } else if (mode === 'boss') {
       loadArena(w, w.arenaId, false);
       const y = H - 175;
-      w.addHero(heroSpec('iron-nova'), 290, y - 60);
-      w.addHero(heroSpec('gamma-titan'), 410, y);
-      w.addHero(heroSpec('star-sentinel'), 520, y);
-      w.addHero(heroSpec('mega-mech'), W - 340, y - 50);
-      w.addHero(heroSpec('drone-bot'), W - 200, y - 120);
+      w.addHero(heroSpec('iron-nova'), C - 340, y - 60);
+      w.addHero(heroSpec('gamma-titan'), C - 220, y);
+      w.addHero(heroSpec('star-sentinel'), C - 110, y);
+      w.addHero(heroSpec('mega-mech'), C + 280, y - 50);
+      w.addHero(heroSpec('drone-bot'), C + 420, y - 120);
       w.fightMode = true;
       this.banner = 'BOSS FIGHT: MEGA MECH!';
     }
@@ -212,9 +252,10 @@ export class ChallengeManager {
 
   _spawnWave(num) {
     const w = this.world;
+    const C = w.worldW * 0.5;
     const count = Math.min(6, 2 + num);
     for (let i = 0; i < count; i++) {
-      const bot = w.addHero(heroSpec(num >= 3 && i === 0 ? 'venom-fang' : 'drone-bot'), w.worldW - 420 + (i % 3) * 130, 170 + Math.floor(i / 3) * 120);
+      const bot = w.addHero(heroSpec(num >= 3 && i === 0 ? 'venom-fang' : 'drone-bot'), C + 220 + (i % 3) * 125, 170 + Math.floor(i / 3) * 120);
       bot.team = 'villain';
     }
   }

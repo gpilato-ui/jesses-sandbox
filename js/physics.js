@@ -16,6 +16,19 @@ export function safeNum(v, fallback = 0) {
   return Number.isFinite(v) ? v : fallback;
 }
 
+export function wrapX(x, W) {
+  const m = x % W;
+  return m < 0 ? m + W : m;
+}
+
+export function wrapDelta(targetX, refX, W) {
+  let d = targetX - refX;
+  const half = W * 0.5;
+  if (d > half) d -= W;
+  else if (d < -half) d += W;
+  return d;
+}
+
 // ---------- VERLET NODE ----------
 export class Node {
   constructor(x, y, radius = 8, mass = 1) {
@@ -271,8 +284,9 @@ export class Prop {
 export class PhysicsWorld {
   constructor(sfx) {
     this.sfx = sfx;
-    this.worldW = 1480;
-    this.worldH = 760;
+    this.worldW = 4800;
+    this.worldH = 820;
+    this.circular = true;
     this.gravity = 0.58;
     this.baseGravity = 0.58;
     this.zeroG = false;
@@ -282,17 +296,17 @@ export class PhysicsWorld {
 
     this.arenaId = 'city';
     this.arenaName = 'Metro City';
-    this.platforms = [];   // Static AABBs: { x, y, w, h, kind: 'ground'|'roof'|'girder'|'wall', oneWay? }
+    this.platforms = [];
     this.hasOpenPit = false;
 
     this.heroes = [];
     this.props = [];
-    this.ropes = [];       // { id, a, b, len, kind:'web'|'rope'|'tendril', color, reelSpeed, maxLife, life, ownerHeroId }
-    this.welds = [];       // { id, a, b, ox, oy, angleOffset }
-    this.portals = [];     // Up to 2: { id, slot:'A'|'B', x, y, nx, ny, color, radius, life }
-    this.blackHoles = [];  // { id, x, y, life, maxLife, radius }
-    this.projectiles = []; // { id, x, y, vx, vy, r, color, glow, kind, ownerHeroId, team, damage, knockback, life }
-    this.beams = [];       // Visual + active laser/unibeam/frost beams
+    this.ropes = [];
+    this.welds = [];
+    this.portals = [];
+    this.blackHoles = [];
+    this.projectiles = [];
+    this.beams = [];
     this.lightningArcs = [];
     this.shockwaves = [];
     this.particles = [];
@@ -328,7 +342,8 @@ export class PhysicsWorld {
   }
 
   addHero(config, x, y) {
-    const h = new Hero(config, clamp(x, 80, this.worldW - 80), clamp(y, 80, this.worldH - 120));
+    const wx = this.circular ? wrapX(x, this.worldW) : clamp(x, 80, this.worldW - 80);
+    const h = new Hero(config, wx, clamp(y, 80, this.worldH - 120));
     this.heroes.push(h);
     this.spawnParticles(h.x, h.y, config.accentColor || '#38bdf8', 12, 5);
     this.sfx.pop();
@@ -336,7 +351,8 @@ export class PhysicsWorld {
   }
 
   addProp(spec, x, y) {
-    const p = new Prop(spec, clamp(x, 60, this.worldW - 60), clamp(y, 60, this.worldH - 80));
+    const wx = this.circular ? wrapX(x, this.worldW) : clamp(x, 60, this.worldW - 60);
+    const p = new Prop(spec, wx, clamp(y, 60, this.worldH - 80));
     this.props.push(p);
     return p;
   }
@@ -549,16 +565,16 @@ export class PhysicsWorld {
   }
 
   placePortal(x, y, nx = 0, ny = -1) {
-    // Alternates slot A (blue) and B (orange)
     const nextSlot = (!this._lastPortalSlot || this._lastPortalSlot === 'B') ? 'A' : 'B';
     this._lastPortalSlot = nextSlot;
     this.portals = this.portals.filter(p => p.slot !== nextSlot);
     const mag = Math.hypot(nx, ny) || 1;
+    const wx = this.circular ? wrapX(x, this.worldW) : clamp(x, 70, this.worldW - 70);
     this.portals.push({
       id: uid(),
       slot: nextSlot,
-      x: clamp(x, 70, this.worldW - 70),
-      y: clamp(y, 70, this.worldH - 70),
+      x: wx,
+      y: clamp(y, -200, this.worldH - 70),
       nx: nx / mag,
       ny: ny / mag,
       color: nextSlot === 'A' ? '#38bdf8' : '#fb923c',
@@ -566,20 +582,21 @@ export class PhysicsWorld {
       age: 0
     });
     this.sfx.portal();
-    this.spawnParticles(x, y, nextSlot === 'A' ? '#38bdf8' : '#fb923c', 16, 6, 'glow');
+    this.spawnParticles(wx, y, nextSlot === 'A' ? '#38bdf8' : '#fb923c', 16, 6, 'glow');
   }
 
   spawnBlackHole(x, y) {
+    const wx = this.circular ? wrapX(x, this.worldW) : clamp(x, 80, this.worldW - 80);
     this.blackHoles.push({
       id: uid(),
-      x: clamp(x, 80, this.worldW - 80),
-      y: clamp(y, 80, this.worldH - 80),
+      x: wx,
+      y: clamp(y, -180, this.worldH - 80),
       life: 4.5,
       maxLife: 4.5,
       radius: 300
     });
     this.sfx.portal();
-    this.spawnPopup(x, y - 30, 'VORTEX!', '#38bdf8', 1.15);
+    this.spawnPopup(wx, y - 30, 'VORTEX!', '#38bdf8', 1.15);
   }
 
   // ---------- MAIN STEP ----------
@@ -768,13 +785,23 @@ export class PhysicsWorld {
         }
       }
 
+      // Seamless circular horizontal wrap!
+      if (this.circular) {
+        let shift = 0;
+        if (h.chest.x < 0) shift = this.worldW;
+        else if (h.chest.x >= this.worldW) shift = -this.worldW;
+        if (shift !== 0) {
+          for (const n of h.nodes) { n.x += shift; n.ox += shift; }
+          for (const c of h.cape) { c.x += shift; c.ox += shift; }
+        }
+      }
+
       // Sky Carrier Pit Respawn/KO check
       if (this.hasOpenPit && h.chest.y > this.worldH + 220) {
         if (h.team === 'villain' && this.fightMode) {
           h.takeDamage(999, this);
           h.dead = true;
         } else {
-          // Heroic sky-launch back onto the deck!
           h.teleportTo(this.worldW * 0.5 + (Math.random() - 0.5) * 300, 140, 0, -4);
           this.spawnPopup(this.worldW * 0.5, 160, 'BACK IN ACTION!', '#38bdf8', 0.95);
         }
@@ -1026,6 +1053,7 @@ export class PhysicsWorld {
       }
 
       p.x = safeNum(p.x + p.vx * stepScale, this.worldW * 0.5);
+      if (this.circular) p.x = wrapX(p.x, this.worldW);
       p.y = safeNum(p.y + p.vy * stepScale, this.worldH * 0.5);
       p.angle = safeNum(p.angle + p.va * stepScale, 0);
 
@@ -1140,10 +1168,12 @@ export class PhysicsWorld {
     for (const h of this.heroes) {
       if (h.frozen) continue;
       for (const n of h.nodes) {
-        // World borders
-        if (n.x < n.r + 10) { n.x = n.r + 10; n.ox = n.x + (n.x - n.ox) * 0.3; }
-        if (n.x > this.worldW - n.r - 10) { n.x = this.worldW - n.r - 10; n.ox = n.x + (n.x - n.ox) * 0.3; }
-        if (n.y < n.r + 10) { n.y = n.r + 10; n.oy = n.y + (n.y - n.oy) * 0.3; }
+        // World borders (no side walls in circular infinite cityscape!)
+        if (!this.circular) {
+          if (n.x < n.r + 10) { n.x = n.r + 10; n.ox = n.x + (n.x - n.ox) * 0.3; }
+          if (n.x > this.worldW - n.r - 10) { n.x = this.worldW - n.r - 10; n.ox = n.x + (n.x - n.ox) * 0.3; }
+        }
+        if (n.y < -360) { n.y = -360; n.oy = n.y + (n.y - n.oy) * 0.3; }
         if (!this.hasOpenPit && n.y > this.worldH - n.r - 10) {
           n.y = this.worldH - n.r - 10;
           n.grounded = true;
@@ -1213,16 +1243,18 @@ export class PhysicsWorld {
       const hw = p.halfW;
       const hh = p.halfH;
 
-      // World side/top bounds
-      if (p.x - hw < 10) {
-        p.x = 10 + hw;
-        this._bouncePropWall(p, 1, 0);
-      } else if (p.x + hw > this.worldW - 10) {
-        p.x = this.worldW - 10 - hw;
-        this._bouncePropWall(p, -1, 0);
+      // World side/top bounds (open sides in circular world!)
+      if (!this.circular) {
+        if (p.x - hw < 10) {
+          p.x = 10 + hw;
+          this._bouncePropWall(p, 1, 0);
+        } else if (p.x + hw > this.worldW - 10) {
+          p.x = this.worldW - 10 - hw;
+          this._bouncePropWall(p, -1, 0);
+        }
       }
-      if (p.y - hh < 10) {
-        p.y = 10 + hh;
+      if (p.y - hh < -380) {
+        p.y = -380 + hh;
         this._bouncePropWall(p, 0, 1);
       }
 
@@ -1641,8 +1673,9 @@ export class PhysicsWorld {
       pr.life -= dt;
       pr.x += pr.vx * stepScale;
       pr.y += pr.vy * stepScale;
+      if (this.circular) pr.x = wrapX(pr.x, this.worldW);
 
-      if (pr.life <= 0 || pr.x < 0 || pr.x > this.worldW || pr.y < 0 || pr.y > this.worldH) {
+      if (pr.life <= 0 || (!this.circular && (pr.x < 0 || pr.x > this.worldW)) || pr.y < -450 || pr.y > this.worldH + 200) {
         this.projectiles.splice(i, 1);
         continue;
       }

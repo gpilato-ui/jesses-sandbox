@@ -1,6 +1,7 @@
 // Cinematic Realistic 2.5D Renderer for JESSE'S SANDBOX
-// Procedural surface textures (brushed titanium, Kevlar weave, concrete, asphalt, wood),
-// volumetric directional lighting, anatomical hero sculpting, rim highlights, glossy reflections, and realistic fire/smoke FX.
+// Procedural surface textures, circular infinite parallax cityscape, smooth 35%-240% camera pan/zoom,
+// volumetric directional lighting, anatomical hero sculpting, rim highlights, and realistic fire/smoke FX.
+import { wrapX, wrapDelta } from './physics.js?v=5';
 
 const EDGE_SHADOW = 'rgba(7, 11, 20, 0.58)';
 
@@ -105,66 +106,93 @@ function getTextures(ctx) {
 export class ComicRenderer {
   constructor() {
     this.view = { scale: 1, baseScale: 1, offX: 0, offY: 0, canvasW: 1200, canvasH: 700 };
-    this.camera = { zoom: 1.0, panX: 0, panY: 0 };
-    this.flashAlpha = 0;
+    // Circular world-space camera: cx wraps [0, worldW), scrollX tracks continuous parallax offset!
+    this.camera = { cx: 2400, cy: 425, scrollX: 2400, zoom: 1.0, vx: 0, vy: 0 };
   }
 
-  _clampPan(canvasW, canvasH, world) {
-    const baseScale = Math.min(canvasW / world.worldW, canvasH / world.worldH);
-    const scale = baseScale * this.camera.zoom;
-    const maxPanX = Math.max(0, (world.worldW * scale - canvasW) * 0.5 + 120);
-    const maxPanY = Math.max(0, (world.worldH * scale - canvasH) * 0.5 + 120);
-    if (this.camera.zoom <= 1.02) {
-      this.camera.panX *= 0.8;
-      this.camera.panY *= 0.8;
-      if (Math.abs(this.camera.panX) < 0.5) this.camera.panX = 0;
-      if (Math.abs(this.camera.panY) < 0.5) this.camera.panY = 0;
-    } else {
-      this.camera.panX = Math.max(-maxPanX, Math.min(maxPanX, this.camera.panX));
-      this.camera.panY = Math.max(-maxPanY, Math.min(maxPanY, this.camera.panY));
+  _clampVertical(world) {
+    const minY = -120;
+    const maxY = world ? world.worldH - 180 : 640;
+    this.camera.cy = Math.max(minY, Math.min(maxY, this.camera.cy));
+  }
+
+  stepCamera(world, followHero = null) {
+    if (followHero) {
+      const dx = wrapDelta(followHero.chest.x, this.camera.cx, world.worldW);
+      const dy = (followHero.chest.y - 30) - this.camera.cy;
+      this.camera.cx = wrapX(this.camera.cx + dx * 0.14, world.worldW);
+      this.camera.scrollX += dx * 0.14;
+      this.camera.cy += dy * 0.1;
+      this.camera.vx = 0;
+      this.camera.vy = 0;
+      this._clampVertical(world);
+    } else if (Math.abs(this.camera.vx) > 0.1 || Math.abs(this.camera.vy) > 0.1) {
+      this.camera.cx = wrapX(this.camera.cx + this.camera.vx, world.worldW);
+      this.camera.scrollX += this.camera.vx;
+      this.camera.cy += this.camera.vy;
+      this.camera.vx *= 0.91;
+      this.camera.vy *= 0.91;
+      this._clampVertical(world);
     }
   }
 
   setZoom(nextZoom, pivotSX, pivotSY, world) {
-    const clamped = Math.max(0.75, Math.min(2.4, nextZoom));
-    if (pivotSX !== undefined && pivotSY !== undefined) {
+    const clamped = Math.max(0.35, Math.min(2.4, nextZoom));
+    if (pivotSX !== undefined && pivotSY !== undefined && world) {
       const before = this.screenToWorld(pivotSX, pivotSY);
       this.camera.zoom = clamped;
       const v = this.computeCamera(this.view.canvasW, this.view.canvasH, world);
-      const afterSX = before.x * v.scale + v.offX;
-      const afterSY = before.y * v.scale + v.offY;
-      this.camera.panX += (pivotSX - afterSX);
-      this.camera.panY += (pivotSY - afterSY);
+      const after = this.screenToWorld(pivotSX, pivotSY);
+      const ddx = before.x - after.x;
+      const ddy = before.y - after.y;
+      this.camera.cx = wrapX(this.camera.cx + ddx, world.worldW);
+      this.camera.scrollX += ddx;
+      this.camera.cy += ddy;
+      this._clampVertical(world);
     } else {
       this.camera.zoom = clamped;
-    }
-    if (clamped <= 1.02) {
-      this.camera.panX = 0;
-      this.camera.panY = 0;
-    } else if (world) {
-      this._clampPan(this.view.canvasW, this.view.canvasH, world);
+      if (clamped <= 0.65 && world) {
+        this.camera.cy += (world.worldH * 0.48 - this.camera.cy) * 0.35;
+      }
+      this._clampVertical(world);
     }
   }
 
-  panBy(dx, dy, world) {
-    if (this.camera.zoom <= 1.01) return;
-    this.camera.panX += dx;
-    this.camera.panY += dy;
-    if (world) this._clampPan(this.view.canvasW, this.view.canvasH, world);
+  panByScreen(dxScreen, dyScreen, world) {
+    const s = this.view.scale || 1;
+    const dxW = -dxScreen / s;
+    const dyW = -dyScreen / s;
+    this.camera.cx = wrapX(this.camera.cx + dxW, world.worldW);
+    this.camera.scrollX += dxW;
+    this.camera.cy += dyW;
+    this._clampVertical(world);
   }
 
-  resetCamera() {
+  setPanVelocity(vxScreen, vyScreen) {
+    const s = this.view.scale || 1;
+    this.camera.vx = Math.max(-65, Math.min(65, -vxScreen / s));
+    this.camera.vy = Math.max(-35, Math.min(35, -vyScreen / s));
+  }
+
+  resetCamera(world, keepX = false) {
     this.camera.zoom = 1.0;
-    this.camera.panX = 0;
-    this.camera.panY = 0;
+    this.camera.vx = 0;
+    this.camera.vy = 0;
+    if (world) {
+      if (!keepX) {
+        this.camera.cx = world.worldW * 0.5;
+        this.camera.scrollX = world.worldW * 0.5;
+      }
+      this.camera.cy = world.worldH * 0.52;
+    }
   }
 
   computeCamera(canvasW, canvasH, world) {
-    const baseScale = Math.min(canvasW / world.worldW, canvasH / world.worldH);
-    this._clampPan(canvasW, canvasH, world);
+    // Scale by vertical height so heroes stay big & heroic at 100% while world extends horizontally infinitely!
+    const baseScale = canvasH / world.worldH;
     const scale = baseScale * this.camera.zoom;
-    const offX = (canvasW - world.worldW * scale) * 0.5 + this.camera.panX;
-    const offY = (canvasH - world.worldH * scale) * 0.5 + this.camera.panY;
+    const offX = canvasW * 0.5 - this.camera.cx * scale;
+    const offY = canvasH * 0.5 - this.camera.cy * scale;
     this.view = { scale, baseScale, offX, offY, canvasW, canvasH };
     return this.view;
   }
@@ -183,6 +211,11 @@ export class ComicRenderer {
     };
   }
 
+  _wrapShift(objX, world) {
+    if (!world.circular) return 0;
+    return (this.camera.cx + wrapDelta(objX, this.camera.cx, world.worldW)) - objX;
+  }
+
   render(ctx, canvasW, canvasH, world, uiState) {
     const tex = getTextures(ctx);
     const view = this.computeCamera(canvasW, canvasH, world);
@@ -194,41 +227,50 @@ export class ComicRenderer {
     ctx.scale(view.scale, view.scale);
 
     const vis = {
-      left: (-view.offX) / view.scale - 40,
-      top: (-view.offY) / view.scale - 40,
-      right: (canvasW - view.offX) / view.scale + 40,
-      bottom: (canvasH - view.offY) / view.scale + 40
+      left: (-view.offX) / view.scale - 60,
+      top: (-view.offY) / view.scale - 60,
+      right: (canvasW - view.offX) / view.scale + 60,
+      bottom: (canvasH - view.offY) / view.scale + 60
     };
     vis.w = vis.right - vis.left;
     vis.h = vis.bottom - vis.top;
 
-    // 1. Photoreal-Inspired Atmospheric Backdrop
+    // 1. Infinite Multi-Layer Parallax Atmospheric Backdrop
     this._drawArenaBackdrop(ctx, world, vis, tex);
 
-    // 2. Textured Architecture, Steel Girders & Road/Deck
+    // 2. Wrapped Static Architecture, Rooftops, Steel Girders & Continuous Ground
     this._drawPlatforms(ctx, world, vis, tex);
 
-    // 3. Soft Grounded Ambient-Occlusion Shadows
+    // 3. Soft Grounded Ambient-Occlusion Shadows (wrapped)
     this._drawContactShadows(ctx, world);
 
-    // 4. Portals & Gravitational Vortices
+    // 4. Portals & Gravitational Vortices (wrapped)
     this._drawPortals(ctx, world);
     this._drawBlackHoles(ctx, world);
 
-    // 5. Realistic Webs, Cables & Organic Tendrils
+    // 5. Realistic Webs, Cables & Organic Tendrils (wrapped)
     this._drawRopesAndWelds(ctx, world);
 
-    // 6. Photoreal-Shaded Destructible Props & Cars
+    // 6. Photoreal-Shaded Destructible Props & Cars (wrapped seamlessly!)
     for (const p of world.props) {
-      if (!p.dead) this._drawProp(ctx, p, world.time, tex);
+      if (p.dead) continue;
+      const sx = this._wrapShift(p.x, world);
+      ctx.save();
+      ctx.translate(sx, 0);
+      this._drawProp(ctx, p, world.time, tex);
+      ctx.restore();
     }
 
-    // 7. Cinematic Movie-Grade Anatomical Superheroes
+    // 7. Cinematic Movie-Grade Anatomical Superheroes (wrapped seamlessly!)
     for (const h of world.heroes) {
+      const sx = this._wrapShift(h.chest.x, world);
+      ctx.save();
+      ctx.translate(sx, 0);
       this._drawHero(ctx, h, world.time, tex, uiState.selectedHeroId === h.id, uiState.possessedHeroId === h.id);
+      ctx.restore();
     }
 
-    // 8. HDR Beams, Lightning, Projectiles, Shockwaves & Realistic Fire/Smoke/Sparks
+    // 8. HDR Beams, Lightning, Projectiles, Shockwaves & Realistic Fire/Smoke/Sparks (wrapped)
     this._drawBeamsAndLightning(ctx, world);
     this._drawProjectiles(ctx, world);
     this._drawShockwaves(ctx, world);
@@ -237,15 +279,12 @@ export class ComicRenderer {
     // 9. Interactive Aim / Link Overlays
     this._drawInteractionOverlays(ctx, world, uiState);
 
-    // 10. Sleek Cinematic Impact Badges
+    // 10. Sleek Cinematic Impact Badges (wrapped)
     this._drawPopups(ctx, world);
 
     // 11. Subtle Cinematic Lighting / Slow-Mo Grade / Impact Flash
     if (world.slowMo) {
-      const sg = ctx.createRadialGradient(world.worldW * 0.5, world.worldH * 0.5, 180, world.worldW * 0.5, world.worldH * 0.5, world.worldW * 0.72);
-      sg.addColorStop(0, 'rgba(14, 165, 233, 0.04)');
-      sg.addColorStop(1, 'rgba(2, 132, 199, 0.22)');
-      ctx.fillStyle = sg;
+      ctx.fillStyle = 'rgba(14, 165, 233, 0.1)';
       ctx.fillRect(vis.left, vis.top, vis.w, vis.h);
     }
     if (world.shake > 11) {
@@ -273,6 +312,8 @@ export class ComicRenderer {
     ctx.save();
     for (const h of world.heroes) {
       const s = h.renderScale || h.scale;
+      const sx = this._wrapShift(h.chest.x, world);
+      const px = h.pelvis.x + sx;
       const footY = Math.max(h.lFoot.y, h.rFoot.y);
       const gy = this._findGroundBelow(world, h.pelvis.x, footY - 12);
       if (gy !== null) {
@@ -281,30 +322,32 @@ export class ComicRenderer {
         if (fade > 0.04) {
           const rx = (38 * s) * (0.65 + 0.45 * fade);
           const ry = (9 * s) * fade;
-          const g = ctx.createRadialGradient(h.pelvis.x, gy + 2, 2, h.pelvis.x, gy + 2, rx);
+          const g = ctx.createRadialGradient(px, gy + 2, 2, px, gy + 2, rx);
           g.addColorStop(0, `rgba(2, 6, 15, ${0.58 * fade})`);
           g.addColorStop(0.6, `rgba(2, 6, 15, ${0.22 * fade})`);
           g.addColorStop(1, 'rgba(2, 6, 15, 0)');
           ctx.fillStyle = g;
           ctx.beginPath();
-          ctx.ellipse(h.pelvis.x, gy + 2, rx, Math.max(3, ry), 0, 0, Math.PI * 2);
+          ctx.ellipse(px, gy + 2, rx, Math.max(3, ry), 0, 0, Math.PI * 2);
           ctx.fill();
         }
       }
     }
     for (const p of world.props) {
       if (p.dead || p.isStaticLike) continue;
+      const sx = this._wrapShift(p.x, world);
+      const px = p.x + sx;
       const gy = this._findGroundBelow(world, p.x, p.y);
       if (gy !== null) {
         const height = Math.max(0, gy - (p.y + p.halfH));
         const fade = Math.max(0, 1 - height / 220);
         if (fade > 0.04) {
-          const g = ctx.createRadialGradient(p.x, gy + 2, 3, p.x, gy + 2, p.halfW * 1.15);
+          const g = ctx.createRadialGradient(px, gy + 2, 3, px, gy + 2, p.halfW * 1.15);
           g.addColorStop(0, `rgba(2, 6, 15, ${0.52 * fade})`);
           g.addColorStop(1, 'rgba(2, 6, 15, 0)');
           ctx.fillStyle = g;
           ctx.beginPath();
-          ctx.ellipse(p.x, gy + 2, p.halfW * 1.15, Math.max(3, 8 * fade), 0, 0, Math.PI * 2);
+          ctx.ellipse(px, gy + 2, p.halfW * 1.15, Math.max(3, 8 * fade), 0, 0, Math.PI * 2);
           ctx.fill();
         }
       }
@@ -313,13 +356,15 @@ export class ComicRenderer {
   }
 
   _drawArenaBackdrop(ctx, world, vis, tex) {
-    const W = world.worldW, H = world.worldH, t = world.time;
+    const H = world.worldH, t = world.time;
     const L = vis.left, T = vis.top, VW = vis.w, VH = vis.h, B = vis.bottom;
+    const camX = this.camera.cx;
+    const scroll = this.camera.scrollX;
 
     if (world.arenaId === 'city') {
       // Photorealistic Golden-Hour Atmospheric Sky
-      const grad = ctx.createLinearGradient(0, T, 0, H);
-      grad.addColorStop(0, '#0b1833');
+      const grad = ctx.createLinearGradient(0, Math.min(T, -120), 0, H);
+      grad.addColorStop(0, '#09142b');
       grad.addColorStop(0.28, '#23406e');
       grad.addColorStop(0.56, '#9c5a57');
       grad.addColorStop(0.78, '#e88b4b');
@@ -328,60 +373,73 @@ export class ComicRenderer {
       ctx.fillStyle = grad;
       ctx.fillRect(L, T, VW, VH);
 
-      // Volumetric low-angle sun + soft atmospheric rays
-      const sunX = W * 0.72, sunY = 235;
-      const sunGlow = ctx.createRadialGradient(sunX, sunY, 12, sunX, sunY, 460);
+      // Slow-parallax volumetric low-angle sun!
+      const sunShift = (camX - scroll * 0.08);
+      const sunX = camX + 340 - ((scroll * 0.06) % 1800) * 0.15;
+      const sunY = 220;
+      const sunGlow = ctx.createRadialGradient(sunX, sunY, 14, sunX, sunY, 520);
       sunGlow.addColorStop(0, 'rgba(255, 253, 240, 1)');
       sunGlow.addColorStop(0.14, 'rgba(255, 232, 168, 0.82)');
       sunGlow.addColorStop(0.45, 'rgba(245, 138, 66, 0.28)');
       sunGlow.addColorStop(1, 'rgba(245, 138, 66, 0)');
       ctx.fillStyle = sunGlow;
       ctx.fillRect(L, T, VW, VH);
+      void sunShift;
 
-      drawRealisticClouds(ctx, VW, t * 7, 'rgba(255, 238, 214, 0.44)', 'rgba(110, 68, 86, 0.22)', L);
+      drawRealisticClouds(ctx, VW, t * 7 - scroll * 0.14, 'rgba(255, 238, 214, 0.44)', 'rgba(110, 68, 86, 0.22)', L);
 
-      // Layer 1: Distant hazy skyscrapers (atmospheric perspective!)
-      const startFar = Math.floor(L / 130) * 130 - 130;
-      for (let bx = startFar; bx < vis.right + 130; bx += 120) {
+      // LAYER 1 (0.24x Parallax): Endless Distant Metropolis Skyscrapers & Suspension Spires!
+      ctx.save();
+      const parFar = camX - scroll * 0.24;
+      ctx.translate(parFar, 0);
+      const farL = L - parFar - 180;
+      const farR = vis.right - parFar + 180;
+      const startFar = Math.floor(farL / 118) * 118;
+      for (let bx = startFar; bx < farR; bx += 118) {
         const seed = Math.abs(Math.sin(bx * 0.017) * 1000);
-        const by = 145 + (seed % 160);
-        const bw = 96 + (seed % 34);
+        const by = 125 + (seed % 190);
+        const bw = 92 + (seed % 38);
         const fg = ctx.createLinearGradient(bx, by, bx, H - 64);
-        fg.addColorStop(0, 'rgba(48, 62, 92, 0.56)');
+        fg.addColorStop(0, 'rgba(42, 56, 88, 0.62)');
         fg.addColorStop(1, 'rgba(220, 152, 112, 0.34)');
         ctx.fillStyle = fg;
         ctx.fillRect(bx, by, bw, B - by);
+        // Setback crown / spire with blinking aviation beacon
         if (Math.floor(seed) % 3 === 0) {
-          ctx.fillStyle = 'rgba(48, 62, 92, 0.52)';
-          ctx.fillRect(bx + bw * 0.48, by - 46, 3, 46);
-          // Blinking aviation beacon light!
+          ctx.fillStyle = 'rgba(42, 56, 88, 0.56)';
+          ctx.fillRect(bx + bw * 0.2, by - 22, bw * 0.6, 22);
+          ctx.fillRect(bx + bw * 0.48, by - 68, 3, 46);
           if (Math.sin(t * 3.5 + bx) > 0.2) {
-            ctx.fillStyle = 'rgba(239, 68, 68, 0.85)';
-            ctx.beginPath(); ctx.arc(bx + bw * 0.48 + 1.5, by - 46, 3, 0, Math.PI * 2); ctx.fill();
+            ctx.fillStyle = 'rgba(239, 68, 68, 0.9)';
+            ctx.beginPath(); ctx.arc(bx + bw * 0.48 + 1.5, by - 68, 3.2, 0, Math.PI * 2); ctx.fill();
           }
         }
       }
+      ctx.restore();
 
-      // Layer 2: Detailed Midground Glass & Steel Skyscrapers with Rim Sunlight
-      const startMid = Math.floor(L / 160) * 160 - 160;
-      for (let bx = startMid; bx < vis.right + 160; bx += 152) {
+      // LAYER 2 (0.52x Parallax): Endless Detailed Glass & Steel Midground Skyscrapers!
+      ctx.save();
+      const parMid = camX - scroll * 0.52;
+      ctx.translate(parMid, 0);
+      const midL = L - parMid - 200;
+      const midR = vis.right - parMid + 200;
+      const startMid = Math.floor(midL / 154) * 154;
+      for (let bx = startMid; bx < midR; bx += 154) {
         const seed = Math.abs(Math.cos(bx * 0.023) * 1000);
-        const by = 215 + (seed % 160);
-        const bw = 124 + (seed % 30);
+        const by = 195 + (seed % 185);
+        const bw = 122 + (seed % 34);
         const bg = ctx.createLinearGradient(bx, by, bx + bw, by);
-        bg.addColorStop(0, '#131d31');
+        bg.addColorStop(0, '#121b2e');
         bg.addColorStop(0.7, '#1d2b45');
         bg.addColorStop(0.95, '#3b4f6e');
-        bg.addColorStop(1, '#f3b37a'); // Warm golden-hour sunlit building edge!
+        bg.addColorStop(1, '#f3b37a');
         ctx.fillStyle = bg;
         ctx.fillRect(bx, by, bw, B - by);
 
-        // Subtle concrete/steel facade texture
         ctx.fillStyle = tex.concrete;
         ctx.fillRect(bx, by, bw, B - by);
 
-        // Glass curtain-wall windows catching sky & warm interior light
-        for (let wy = by + 18; wy < H - 80; wy += 24) {
+        for (let wy = by + 18; wy < H - 70; wy += 24) {
           for (let wx = bx + 10; wx < bx + bw - 16; wx += 20) {
             const hval = Math.abs(Math.floor(wx * 11 + wy * 17)) % 7;
             if (hval === 0) ctx.fillStyle = 'rgba(255, 232, 165, 0.72)';
@@ -390,34 +448,26 @@ export class ComicRenderer {
             ctx.fillRect(wx, wy, 13, 14);
           }
         }
-        // Rooftop HVAC & water-tower detail
         ctx.fillStyle = '#0f172a';
         ctx.fillRect(bx + 16, by - 14, 34, 14);
         ctx.fillRect(bx + bw - 40, by - 9, 22, 9);
       }
+      ctx.restore();
 
       // Warm volumetric golden-hour street mist
-      const haze = ctx.createLinearGradient(0, H - 250, 0, H - 55);
+      const haze = ctx.createLinearGradient(0, H - 260, 0, H - 55);
       haze.addColorStop(0, 'rgba(253, 186, 116, 0)');
       haze.addColorStop(1, 'rgba(253, 210, 152, 0.28)');
       ctx.fillStyle = haze;
-      ctx.fillRect(L, H - 250, VW, 195);
+      ctx.fillRect(L, H - 260, VW, 205);
     } else if (world.arenaId === 'lab') {
-      // High-Budget Avengers/Stark Titanium Testing Facility
       const grad = ctx.createLinearGradient(0, T, 0, B);
-      grad.addColorStop(0, '#0f172a');
-      grad.addColorStop(0.25, '#1e293b');
-      grad.addColorStop(0.75, '#334155');
-      grad.addColorStop(1, '#0f172a');
-      ctx.fillStyle = grad;
-      ctx.fillRect(L, T, VW, VH);
+      grad.addColorStop(0, '#0f172a'); grad.addColorStop(0.25, '#1e293b');
+      grad.addColorStop(0.75, '#334155'); grad.addColorStop(1, '#0f172a');
+      ctx.fillStyle = grad; ctx.fillRect(L, T, VW, VH);
+      ctx.fillStyle = tex.brushed; ctx.fillRect(L, T, VW, VH);
 
-      ctx.fillStyle = tex.brushed;
-      ctx.fillRect(L, T, VW, VH);
-
-      // Architectural titanium wall seams & bolted rivets
-      ctx.strokeStyle = 'rgba(2, 6, 23, 0.48)';
-      ctx.lineWidth = 2;
+      ctx.strokeStyle = 'rgba(2, 6, 23, 0.48)'; ctx.lineWidth = 2;
       const sx = Math.floor(L / 140) * 140;
       for (let x = sx; x < vis.right; x += 140) {
         ctx.beginPath(); ctx.moveTo(x, T); ctx.lineTo(x, B); ctx.stroke();
@@ -430,149 +480,111 @@ export class ComicRenderer {
         ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(vis.right, y); ctx.stroke();
       }
 
-      // Volumetric overhead ceiling light cones
-      for (const lx of [W * 0.2, W * 0.5, W * 0.8]) {
+      // Repeating overhead spotlights & observation galleries along the circular lab!
+      const startBay = Math.floor(L / 800) * 800;
+      for (let lx = startBay; lx < vis.right + 800; lx += 800) {
         const beam = ctx.createRadialGradient(lx, 0, 12, lx, 280, 380);
         beam.addColorStop(0, 'rgba(224, 242, 254, 0.42)');
         beam.addColorStop(0.45, 'rgba(125, 211, 252, 0.12)');
         beam.addColorStop(1, 'rgba(125, 211, 252, 0)');
-        ctx.fillStyle = beam;
-        ctx.fillRect(lx - 380, T, 760, VH);
-        ctx.fillStyle = '#f0f9ff';
-        ctx.fillRect(lx - 52, 0, 104, 7);
+        ctx.fillStyle = beam; ctx.fillRect(lx - 380, T, 760, VH);
+        ctx.fillStyle = '#f0f9ff'; ctx.fillRect(lx - 52, 0, 104, 7);
+
+        const gw = 480, gh = 210, gx = lx - gw * 0.5, gy = 175;
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.55)';
+        ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)'; ctx.lineWidth = 3;
+        ctx.beginPath(); ctx.roundRect(gx, gy, gw, gh, 12); ctx.fill(); ctx.stroke();
+        ctx.font = '800 34px system-ui, sans-serif'; ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(226, 232, 240, 0.12)';
+        ctx.fillText("JESSE'S HERO LAB", lx, gy + 115);
       }
-
-      // Recessed Reinforced Glass Control Gallery Window
-      ctx.save();
-      const gw = 520, gh = 215, gx = W * 0.5 - gw * 0.5, gy = 175;
-      const glassBg = ctx.createLinearGradient(gx, gy, gx + gw, gy + gh);
-      glassBg.addColorStop(0, 'rgba(15, 23, 42, 0.68)');
-      glassBg.addColorStop(0.5, 'rgba(30, 58, 138, 0.25)');
-      glassBg.addColorStop(1, 'rgba(15, 23, 42, 0.78)');
-      ctx.fillStyle = glassBg;
-      ctx.beginPath(); ctx.roundRect(gx, gy, gw, gh, 12); ctx.fill();
-      ctx.strokeStyle = 'rgba(148, 163, 184, 0.42)'; ctx.lineWidth = 3; ctx.stroke();
-      // Diagonal glass glare
-      ctx.fillStyle = 'rgba(255,255,255,0.06)';
-      ctx.beginPath();
-      ctx.moveTo(gx + 40, gy); ctx.lineTo(gx + 140, gy);
-      ctx.lineTo(gx + 60, gy + gh); ctx.lineTo(gx, gy + gh);
-      ctx.closePath(); ctx.fill();
-      ctx.font = '800 38px system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(226, 232, 240, 0.14)';
-      ctx.fillText("JESSE'S HERO LAB", W * 0.5, gy + 120);
-      ctx.restore();
     } else if (world.arenaId === 'carrier') {
-      // Photorealistic High-Altitude Stratosphere Sky
       const grad = ctx.createLinearGradient(0, T, 0, B);
-      grad.addColorStop(0, '#072a57');
-      grad.addColorStop(0.4, '#1a65a8');
-      grad.addColorStop(0.78, '#7cc6f7');
-      grad.addColorStop(1, '#e6f4fe');
-      ctx.fillStyle = grad;
-      ctx.fillRect(L, T, VW, VH);
+      grad.addColorStop(0, '#072a57'); grad.addColorStop(0.4, '#1a65a8');
+      grad.addColorStop(0.78, '#7cc6f7'); grad.addColorStop(1, '#e6f4fe');
+      ctx.fillStyle = grad; ctx.fillRect(L, T, VW, VH);
 
-      drawRealisticClouds(ctx, VW, t * 22, 'rgba(255, 255, 255, 0.88)', 'rgba(148, 180, 214, 0.48)', L);
+      drawRealisticClouds(ctx, VW, t * 22 - scroll * 0.25, 'rgba(255, 255, 255, 0.88)', 'rgba(148, 180, 214, 0.48)', L);
 
-      // Distant blurred carrier control island & radar mast
-      const cg = ctx.createLinearGradient(W * 0.5 - 115, 210, W * 0.5 + 115, 210);
-      cg.addColorStop(0, 'rgba(30, 41, 59, 0.52)');
-      cg.addColorStop(0.85, 'rgba(51, 65, 85, 0.42)');
-      cg.addColorStop(1, 'rgba(203, 213, 225, 0.45)');
-      ctx.fillStyle = cg;
-      ctx.fillRect(W * 0.5 - 115, 220, 230, 460);
-      ctx.fillStyle = 'rgba(186, 230, 253, 0.42)';
-      ctx.fillRect(W * 0.5 - 92, 256, 184, 34);
-
-      // Massive metallic VTOL turbines with plasma jet plumes
-      for (const tx of [270, W - 430]) {
-        const tg = ctx.createLinearGradient(tx, H - 56, tx + 160, H - 56);
-        tg.addColorStop(0, '#0f172a'); tg.addColorStop(0.45, '#64748b'); tg.addColorStop(1, '#090d16');
-        ctx.fillStyle = tg;
-        ctx.fillRect(tx, H - 56, 160, 44);
-        ctx.fillStyle = tex.brushed;
-        ctx.fillRect(tx, H - 56, 160, 44);
-        const wash = ctx.createLinearGradient(tx, H - 14, tx, H + 76);
-        wash.addColorStop(0, 'rgba(125, 211, 252, 0.85)');
-        wash.addColorStop(0.45, 'rgba(14, 165, 233, 0.42)');
-        wash.addColorStop(1, 'rgba(14, 165, 233, 0)');
-        ctx.fillStyle = wash;
-        ctx.fillRect(tx + 12, H - 14, 136, 90);
+      for (const cx of [850, 2400, 3950]) {
+        const rx = cx + this._wrapShift(cx, world);
+        ctx.fillStyle = 'rgba(30, 41, 59, 0.48)';
+        ctx.fillRect(rx - 110, 220, 220, 480);
+        ctx.fillStyle = 'rgba(186, 230, 253, 0.42)';
+        ctx.fillRect(rx - 88, 256, 176, 34);
+        for (const ox of [-320, 160]) {
+          const tx = rx + ox;
+          const tg = ctx.createLinearGradient(tx, H - 56, tx + 160, H - 56);
+          tg.addColorStop(0, '#0f172a'); tg.addColorStop(0.45, '#64748b'); tg.addColorStop(1, '#090d16');
+          ctx.fillStyle = tg; ctx.fillRect(tx, H - 56, 160, 44);
+          const wash = ctx.createLinearGradient(tx, H - 14, tx, H + 76);
+          wash.addColorStop(0, 'rgba(125, 211, 252, 0.85)'); wash.addColorStop(1, 'rgba(14, 165, 233, 0)');
+          ctx.fillStyle = wash; ctx.fillRect(tx + 12, H - 14, 136, 90);
+        }
       }
     } else if (world.arenaId === 'moon') {
-      // Deep Space + Subtle Cosmic Nebula + Realistic Earth
       const grad = ctx.createLinearGradient(0, T, 0, B);
-      grad.addColorStop(0, '#010308');
-      grad.addColorStop(0.6, '#070f21');
-      grad.addColorStop(1, '#162033');
-      ctx.fillStyle = grad;
-      ctx.fillRect(L, T, VW, VH);
+      grad.addColorStop(0, '#010308'); grad.addColorStop(0.6, '#070f21'); grad.addColorStop(1, '#162033');
+      ctx.fillStyle = grad; ctx.fillRect(L, T, VW, VH);
 
-      // Subtle Milky Way nebula glow
-      const neb = ctx.createRadialGradient(W * 0.28, 190, 20, W * 0.28, 190, 420);
-      neb.addColorStop(0, 'rgba(56, 189, 248, 0.08)');
-      neb.addColorStop(0.5, 'rgba(30, 64, 175, 0.05)');
-      neb.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = neb;
-      ctx.fillRect(L, T, VW, VH);
-
-      // Multi-tint starfield
-      for (let i = 0; i < 160; i++) {
-        const sx = L + ((i * 211 + 37) % Math.max(1200, Math.ceil(VW)));
+      // Slow-parallax starfield
+      const starShift = camX - scroll * 0.1;
+      for (let i = 0; i < 180; i++) {
+        const rawX = starShift + ((i * 211 + 37) % 2600) - 1300;
+        const sx = L + wrapX(rawX - L, Math.max(1800, VW));
         const sy = T + ((i * 127 + 19) % Math.max(600, Math.ceil(VH - 120)));
         const alpha = 0.32 + ((i * 19) % 10) * 0.068;
         ctx.fillStyle = i % 9 === 0 ? `rgba(186,230,253,${alpha})` : `rgba(255,252,245,${alpha})`;
-        const r = (i % 11 === 0) ? 2.0 : 1.05;
-        ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(sx, sy, (i % 11 === 0) ? 2.0 : 1.05, 0, Math.PI * 2); ctx.fill();
       }
 
-      // Photoreal Shaded Earth
+      // Photoreal Shaded Earth gliding gently in the sky
       ctx.save();
-      const ex = W * 0.78, ey = 195, er = 112;
+      const ex = camX + 340 - ((scroll * 0.08) % 2400) * 0.25, ey = 185, er = 112;
       const atmo = ctx.createRadialGradient(ex, ey, er * 0.9, ex, ey, er * 1.38);
       atmo.addColorStop(0, 'rgba(56, 189, 248, 0.72)'); atmo.addColorStop(1, 'rgba(56, 189, 248, 0)');
-      ctx.fillStyle = atmo;
-      ctx.beginPath(); ctx.arc(ex, ey, er * 1.38, 0, Math.PI * 2); ctx.fill();
-
+      ctx.fillStyle = atmo; ctx.beginPath(); ctx.arc(ex, ey, er * 1.38, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.arc(ex, ey, er, 0, Math.PI * 2); ctx.clip();
       const ocean = ctx.createRadialGradient(ex - 40, ey - 36, 14, ex, ey, er * 1.25);
       ocean.addColorStop(0, '#38bdf8'); ocean.addColorStop(0.5, '#1d4ed8'); ocean.addColorStop(1, '#081436');
-      ctx.fillStyle = ocean;
-      ctx.fillRect(ex - er, ey - er, er * 2, er * 2);
-
+      ctx.fillStyle = ocean; ctx.fillRect(ex - er, ey - er, er * 2, er * 2);
       ctx.fillStyle = '#1f8a4c';
       ctx.beginPath(); ctx.ellipse(ex - 28, ey - 20, 44, 27, -0.3, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.ellipse(ex + 32, ey + 26, 38, 22, 0.4, 0, Math.PI * 2); ctx.fill();
-      ctx.fillStyle = '#789d3b';
-      ctx.beginPath(); ctx.ellipse(ex - 16, ey - 14, 26, 14, -0.2, 0, Math.PI * 2); ctx.fill();
-
       ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
       ctx.beginPath(); ctx.ellipse(ex - 12, ey - 44, 58, 10, 0.15, 0, Math.PI * 2); ctx.fill();
       ctx.beginPath(); ctx.ellipse(ex + 18, ey + 6, 66, 12, -0.1, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.ellipse(ex - 24, ey + 44, 48, 9, 0.2, 0, Math.PI * 2); ctx.fill();
-
       const term = ctx.createRadialGradient(ex - 46, ey - 42, er * 0.42, ex + 26, ey + 26, er * 1.15);
       term.addColorStop(0, 'rgba(0,0,0,0)'); term.addColorStop(0.65, 'rgba(2,6,23,0.16)'); term.addColorStop(1, 'rgba(2,6,23,0.92)');
-      ctx.fillStyle = term;
-      ctx.fillRect(ex - er, ey - er, er * 2, er * 2);
+      ctx.fillStyle = term; ctx.fillRect(ex - er, ey - er, er * 2, er * 2);
       ctx.restore();
 
-      // Distant Moon Mountain Ridge with Rim Lighting
+      // Parallax Lunar mountain ridge
+      ctx.save();
+      const parRidge = camX - scroll * 0.35;
+      ctx.translate(parRidge, 0);
+      const rL = Math.floor((L - parRidge) / 500) * 500 - 500;
+      const rR = vis.right - parRidge + 500;
       const ridge = ctx.createLinearGradient(0, H - 180, 0, H - 64);
       ridge.addColorStop(0, '#475569'); ridge.addColorStop(1, '#1e293b');
       ctx.fillStyle = ridge;
       ctx.beginPath();
-      ctx.moveTo(L, H - 64);
-      ctx.quadraticCurveTo(W * 0.22, H - 165, W * 0.44, H - 90);
-      ctx.quadraticCurveTo(W * 0.68, H - 180, vis.right, H - 80);
-      ctx.lineTo(vis.right, B); ctx.lineTo(L, B); ctx.closePath(); ctx.fill();
+      ctx.moveTo(rL, H - 64);
+      for (let rx = rL; rx < rR; rx += 500) {
+        ctx.quadraticCurveTo(rx + 250, H - 175 - (Math.abs(Math.sin(rx)) * 40), rx + 500, H - 72);
+      }
+      ctx.lineTo(rR, B); ctx.lineTo(rL, B); ctx.closePath(); ctx.fill();
+      ctx.restore();
     }
   }
 
   _drawPlatforms(ctx, world, vis, tex) {
     for (const p of world.platforms) {
       ctx.save();
+      if (p.kind !== 'ground') {
+        const sx = this._wrapShift(p.x + p.w * 0.5, world);
+        ctx.translate(sx, 0);
+      }
       if (p.kind === 'girder') {
         // Photorealistic painted weathered structural steel I-beam
         const g = ctx.createLinearGradient(p.x, p.y, p.x, p.y + p.h);
@@ -582,7 +594,6 @@ export class ComicRenderer {
         ctx.fillRect(p.x, p.y, p.w, p.h);
         ctx.fillStyle = tex.brushed;
         ctx.fillRect(p.x, p.y, p.w, p.h);
-        // Specular top flange + shadow bottom flange
         ctx.fillStyle = 'rgba(255, 245, 210, 0.48)'; ctx.fillRect(p.x, p.y, p.w, 3);
         ctx.fillStyle = 'rgba(15, 23, 42, 0.58)'; ctx.fillRect(p.x, p.y + p.h - 4, p.w, 4);
         ctx.strokeStyle = 'rgba(15, 23, 42, 0.55)'; ctx.lineWidth = 2.4;
@@ -684,8 +695,9 @@ export class ComicRenderer {
 
   _drawPortals(ctx, world) {
     for (const pt of world.portals) {
+      const sx = this._wrapShift(pt.x, world);
       ctx.save();
-      ctx.translate(pt.x, pt.y);
+      ctx.translate(pt.x + sx, pt.y);
       const pulse = 1 + Math.sin(world.time * 9) * 0.08;
       ctx.globalCompositeOperation = 'lighter';
       const grad = ctx.createRadialGradient(0, 0, 8, 0, 0, pt.radius * 1.85 * pulse);
@@ -708,8 +720,9 @@ export class ComicRenderer {
 
   _drawBlackHoles(ctx, world) {
     for (const bh of world.blackHoles) {
+      const sx = this._wrapShift(bh.x, world);
       ctx.save();
-      ctx.translate(bh.x, bh.y);
+      ctx.translate(bh.x + sx, bh.y);
       ctx.globalCompositeOperation = 'lighter';
       const g = ctx.createRadialGradient(0, 0, 14, 0, 0, 135);
       g.addColorStop(0, 'rgba(186,230,253,0.95)');
@@ -737,29 +750,32 @@ export class ComicRenderer {
       const pa = world.getAnchorPos(r.a);
       const pb = world.getAnchorPos(r.b);
       if (!pa || !pb) continue;
+      const sx = this._wrapShift(pa.x, world);
+      const ax = pa.x + sx;
+      const bx = ax + wrapDelta(pb.x, pa.x, world.worldW);
       ctx.save();
       if (r.kind === 'tendril') {
         ctx.strokeStyle = '#050810';
         ctx.lineWidth = 9; ctx.lineCap = 'round';
         ctx.beginPath();
-        ctx.moveTo(pa.x, pa.y);
-        const mx = (pa.x + pb.x) * 0.5 + Math.sin(world.time * 24 + r.id) * 15;
+        ctx.moveTo(ax, pa.y);
+        const mx = (ax + bx) * 0.5 + Math.sin(world.time * 24 + r.id) * 15;
         const my = (pa.y + pb.y) * 0.5 + Math.cos(world.time * 20 + r.id) * 15;
-        ctx.quadraticCurveTo(mx, my, pb.x, pb.y);
+        ctx.quadraticCurveTo(mx, my, bx, pb.y);
         ctx.stroke();
         ctx.strokeStyle = 'rgba(255,255,255,0.45)'; ctx.lineWidth = 1.8; ctx.stroke();
       } else if (r.kind === 'web') {
         ctx.strokeStyle = 'rgba(15,23,42,0.35)'; ctx.lineWidth = 4;
-        ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(ax, pa.y); ctx.lineTo(bx, pb.y); ctx.stroke();
         ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 2.2;
-        ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(ax, pa.y); ctx.lineTo(bx, pb.y); ctx.stroke();
         ctx.fillStyle = 'rgba(248,250,252,0.9)';
-        ctx.beginPath(); ctx.arc(pb.x, pb.y, 5.5, 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(bx, pb.y, 5.5, 0, Math.PI * 2); ctx.fill();
       } else {
         ctx.strokeStyle = '#1e293b'; ctx.lineWidth = 5;
-        ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(ax, pa.y); ctx.lineTo(bx, pb.y); ctx.stroke();
         ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 2.4; ctx.setLineDash([7, 4]);
-        ctx.beginPath(); ctx.moveTo(pa.x, pa.y); ctx.lineTo(pb.x, pb.y); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(ax, pa.y); ctx.lineTo(bx, pb.y); ctx.stroke();
       }
       ctx.restore();
     }
@@ -1231,26 +1247,29 @@ export class ComicRenderer {
   _drawBeamsAndLightning(ctx, world) {
     ctx.save();
     for (const b of world.beams) {
+      const sx = this._wrapShift(b.x1, world);
       const alpha = Math.max(0, b.life / b.maxLife);
       ctx.globalAlpha = alpha;
       ctx.lineCap = 'round';
       ctx.globalCompositeOperation = 'lighter';
       ctx.strokeStyle = b.color;
       ctx.lineWidth = b.width * (0.85 + alpha * 0.75);
-      ctx.beginPath(); ctx.moveTo(b.x1, b.y1); ctx.lineTo(b.x2, b.y2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(b.x1 + sx, b.y1); ctx.lineTo(b.x2 + sx, b.y2); ctx.stroke();
       ctx.strokeStyle = b.core;
       ctx.lineWidth = b.width * 0.36;
-      ctx.beginPath(); ctx.moveTo(b.x1, b.y1); ctx.lineTo(b.x2, b.y2); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(b.x1 + sx, b.y1); ctx.lineTo(b.x2 + sx, b.y2); ctx.stroke();
       ctx.globalCompositeOperation = 'source-over';
     }
     for (const arc of world.lightningArcs) {
+      if (!arc.pts.length) continue;
+      const sx = this._wrapShift(arc.pts[0].x, world);
       const alpha = Math.max(0, arc.life / arc.maxLife);
       ctx.globalAlpha = alpha;
       ctx.lineCap = 'round'; ctx.lineJoin = 'round';
       ctx.globalCompositeOperation = 'lighter';
       ctx.strokeStyle = arc.color; ctx.lineWidth = 10;
       ctx.beginPath();
-      arc.pts.forEach((pt, idx) => idx === 0 ? ctx.moveTo(pt.x, pt.y) : ctx.lineTo(pt.x, pt.y));
+      arc.pts.forEach((pt, idx) => idx === 0 ? ctx.moveTo(pt.x + sx, pt.y) : ctx.lineTo(pt.x + sx, pt.y));
       ctx.stroke();
       ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2.8;
       ctx.stroke();
@@ -1262,14 +1281,15 @@ export class ComicRenderer {
   _drawProjectiles(ctx, world) {
     ctx.save();
     for (const pr of world.projectiles) {
+      const px = pr.x + this._wrapShift(pr.x, world);
       ctx.globalCompositeOperation = 'lighter';
-      const g = ctx.createRadialGradient(pr.x, pr.y, 2, pr.x, pr.y, pr.r * 2.5);
+      const g = ctx.createRadialGradient(px, pr.y, 2, px, pr.y, pr.r * 2.5);
       g.addColorStop(0, '#ffffff'); g.addColorStop(0.4, pr.color); g.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = g;
-      ctx.beginPath(); ctx.arc(pr.x, pr.y, pr.r * 2.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(px, pr.y, pr.r * 2.5, 0, Math.PI * 2); ctx.fill();
       ctx.globalCompositeOperation = 'source-over';
       ctx.fillStyle = '#ffffff';
-      ctx.beginPath(); ctx.arc(pr.x, pr.y, pr.r * 0.5, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(px, pr.y, pr.r * 0.5, 0, Math.PI * 2); ctx.fill();
     }
     ctx.restore();
   }
@@ -1277,12 +1297,13 @@ export class ComicRenderer {
   _drawShockwaves(ctx, world) {
     ctx.save();
     for (const sw of world.shockwaves) {
+      const sx = sw.x + this._wrapShift(sw.x, world);
       const alpha = Math.max(0, sw.life / sw.maxLife);
       ctx.globalCompositeOperation = 'lighter';
       ctx.globalAlpha = alpha * 0.85;
       ctx.strokeStyle = sw.color;
       ctx.lineWidth = sw.lineWidth * alpha;
-      ctx.beginPath(); ctx.arc(sw.x, sw.y, sw.r, 0, Math.PI * 2); ctx.stroke();
+      ctx.beginPath(); ctx.arc(sx, sw.y, sw.r, 0, Math.PI * 2); ctx.stroke();
       ctx.globalCompositeOperation = 'source-over';
     }
     ctx.restore();
@@ -1291,12 +1312,12 @@ export class ComicRenderer {
   _drawParticles(ctx, world) {
     ctx.save();
     for (const pt of world.particles) {
+      const px = pt.x + this._wrapShift(pt.x, world);
       const alpha = Math.max(0, Math.min(1, pt.life / 0.42));
       ctx.globalAlpha = alpha;
       ctx.save();
-      ctx.translate(pt.x, pt.y);
+      ctx.translate(px, pt.y);
       if (pt.shape === 'glow') {
-        // Volumetric glowing fireball / plasma puff
         ctx.globalCompositeOperation = 'lighter';
         const g = ctx.createRadialGradient(0, 0, 0, 0, 0, pt.size * 2.1);
         g.addColorStop(0, '#ffffff');
@@ -1316,7 +1337,6 @@ export class ComicRenderer {
         ctx.lineTo(-pt.size * 0.25, pt.size);
         ctx.closePath(); ctx.fill();
       } else {
-        // Velocity-aligned incandescent spark streak!
         const ang = Math.atan2(pt.vy, pt.vx);
         const spd = Math.min(18, Math.hypot(pt.vx, pt.vy) * 1.4 + 4);
         ctx.rotate(ang);
@@ -1334,15 +1354,15 @@ export class ComicRenderer {
   _drawPopups(ctx, world) {
     ctx.save();
     for (const pp of world.popups) {
+      const px = pp.x + this._wrapShift(pp.x, world);
       const t = 1 - pp.life / pp.maxLife;
       const popScale = (t < 0.16 ? 0.55 + (t / 0.16) * 0.55 : 1.1 - (t - 0.16) * 0.2) * pp.scale * 0.85;
       const alpha = pp.life < 0.22 ? pp.life / 0.22 : 1;
       ctx.save();
       ctx.globalAlpha = Math.max(0, alpha);
-      ctx.translate(pp.x, pp.y);
+      ctx.translate(px, pp.y);
       ctx.rotate(pp.rot * 0.6);
       ctx.scale(popScale, popScale);
-      // Sleek glowing cinematic action callout (doesn't clutter realistic art!)
       ctx.font = '900 22px Impact, "Arial Black", system-ui, sans-serif';
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.shadowColor = pp.color;
@@ -1359,8 +1379,7 @@ export class ComicRenderer {
   }
 
   _drawSpeedLines(ctx, world) {
-    const W = world.worldW, H = world.worldH;
-    const cx = W * 0.5, cy = H * 0.5;
+    const cx = this.camera.cx, cy = this.camera.cy;
     ctx.save();
     ctx.globalAlpha = Math.min(0.28, world.speedLines);
     ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2;

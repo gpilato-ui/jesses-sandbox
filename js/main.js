@@ -1,14 +1,14 @@
-// Jesse's Sandbox — Main Game Controller (Touch + Desktop, Sandbox + Play-As + Challenges)
+// Jesse's Sandbox — Main Game Controller (Circular Infinite Cityscape, Pinch/Pan/Zoom, Touch + Desktop)
 import { SoundEngine } from './audio.js';
-import { PhysicsWorld, dist, clamp } from './physics.js';
+import { PhysicsWorld, dist, clamp, wrapX, wrapDelta } from './physics.js?v=5';
 import {
   STARTER_HEROES, PROP_CATALOG, POWERS,
   loadCustomHeroes, saveCustomHeroes
 } from './presets.js';
 import { triggerPower, updateTeamAI } from './powers.js';
-import { ARENAS, loadArena, ChallengeManager } from './arenas.js';
-import { ComicRenderer } from './renderer.js?v=4';
-import { HeroForge } from './forge.js';
+import { ARENAS, loadArena, ChallengeManager } from './arenas.js?v=5';
+import { ComicRenderer } from './renderer.js?v=5';
+import { HeroForge } from './forge.js?v=5';
 
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
@@ -20,23 +20,26 @@ const renderer = new ComicRenderer();
 // App State
 let customHeroes = loadCustomHeroes();
 const uiState = {
-  tool: 'grab', // 'grab' | 'power' | 'weld' | 'rope' | 'portal' | 'blackhole' | 'freeze' | 'blast' | 'spawnHero' | 'spawnProp'
+  tool: 'grab',
   spawnHeroId: 'web-striker',
   spawnPropId: 'crate',
-  activeTab: 'heroes', // 'heroes' | 'tools' | 'props'
+  activeTab: 'heroes',
   dockCollapsed: false,
   selectedHeroId: null,
   possessedHeroId: null,
   dragLine: null
 };
 
-// Pointer / Drag interaction state
+// Pointer / Drag / Camera Pan interaction state
 let activePointerId = null;
 let dragStartWorld = null;
 let dragMoved = false;
-let grabbedTarget = null; // { type:'hero', hero, nodeIdx } | { type:'prop', prop }
-let pointerWorld = { x: 800, y: 450 };
-let prevPointerWorld = { x: 800, y: 450 };
+let grabbedTarget = null;
+let isPanningCamera = false;
+let lastPanScreen = null;
+let panVelScreen = { vx: 0, vy: 0 };
+let pointerWorld = { x: 2400, y: 420 };
+let prevPointerWorld = { x: 2400, y: 420 };
 let linkStartAnchor = null;
 
 // Play-As inputs (Keyboard + Touch Joystick)
@@ -61,7 +64,7 @@ const forge = new HeroForge(document.getElementById('forge-dialog'), (heroCfg, s
   saveCustomHeroes(customHeroes);
   renderDockContent();
   if (spawnNow) {
-    const spawned = world.addHero(heroCfg, world.worldW * 0.5 + (Math.random() - 0.5) * 180, 260);
+    const spawned = world.addHero(heroCfg, renderer.camera.cx + (Math.random() - 0.5) * 140, 260);
     selectHero(spawned.id);
     world.spawnPopup(spawned.x, spawned.y - 40, 'NEW HERO!', '#facc15', 1.25);
   }
@@ -96,24 +99,18 @@ if (typeof ResizeObserver !== 'undefined') {
 }
 resizeCanvas();
 
-function syncWorldAspect() {
-  const rect = canvas.getBoundingClientRect();
-  if (rect.width > 50 && rect.height > 50) {
-    const aspect = rect.width / rect.height;
-    world.worldH = 760;
-    world.worldW = clamp(Math.round(world.worldH * aspect), 1160, 2100);
-  }
-}
-
-// ---------- HIT TESTING ----------
+// ---------- CIRCULAR WRAPPED HIT TESTING ----------
 function findHeroAt(wx, wy, pad = 42) {
+  const wwx = wrapX(wx, world.worldW);
   for (let i = world.heroes.length - 1; i >= 0; i--) {
     const h = world.heroes[i];
     const rs = h.renderScale || h.scale;
     let bestIdx = -1, bestD = pad * rs;
     for (let ni = 0; ni < h.nodes.length; ni++) {
       const n = h.nodes[ni];
-      const d = dist(wx, wy, n.x, n.y);
+      const dx = wrapDelta(n.x, wwx, world.worldW);
+      const dy = n.y - wy;
+      const d = Math.hypot(dx, dy);
       if (d < bestD) { bestD = d; bestIdx = ni; }
     }
     if (bestIdx !== -1) return { hero: h, nodeIdx: bestIdx };
@@ -122,11 +119,12 @@ function findHeroAt(wx, wy, pad = 42) {
 }
 
 function findPropAt(wx, wy, pad = 20) {
+  const wwx = wrapX(wx, world.worldW);
   for (let i = world.props.length - 1; i >= 0; i--) {
     const p = world.props[i];
     if (p.dead) continue;
     const c = Math.cos(-p.angle), s = Math.sin(-p.angle);
-    const dx = wx - p.x, dy = wy - p.y;
+    const dx = wrapDelta(wwx, p.x, world.worldW), dy = wy - p.y;
     const lx = dx * c - dy * s;
     const ly = dx * s + dy * c;
     if (Math.abs(lx) <= p.halfW + pad && Math.abs(ly) <= p.halfH + pad) {
@@ -137,15 +135,16 @@ function findPropAt(wx, wy, pad = 20) {
 }
 
 function makeAnchorAt(wx, wy) {
-  const hHit = findHeroAt(wx, wy, 38);
+  const wwx = wrapX(wx, world.worldW);
+  const hHit = findHeroAt(wwx, wy, 38);
   if (hHit) return { type: 'hero', heroId: hHit.hero.id, nodeIdx: hHit.nodeIdx };
-  const pHit = findPropAt(wx, wy, 18);
+  const pHit = findPropAt(wwx, wy, 18);
   if (pHit) {
     const c = Math.cos(-pHit.angle), s = Math.sin(-pHit.angle);
-    const dx = wx - pHit.x, dy = wy - pHit.y;
+    const dx = wrapDelta(wwx, pHit.x, world.worldW), dy = wy - pHit.y;
     return { type: 'prop', propId: pHit.id, lx: dx * c - dy * s, ly: dx * s + dy * c };
   }
-  return { type: 'world', x: wx, y: wy };
+  return { type: 'world', x: wwx, y: wy };
 }
 
 // ---------- SELECTION & POSSESSION ----------
@@ -197,17 +196,17 @@ function updateZoomReadout() {
 
 document.getElementById('btn-zoom-out').addEventListener('click', () => {
   sfx.unlock();
-  renderer.setZoom(renderer.camera.zoom - 0.25, undefined, undefined, world);
+  renderer.setZoom(renderer.camera.zoom - 0.2, undefined, undefined, world);
   updateZoomReadout();
 });
 document.getElementById('btn-zoom-in').addEventListener('click', () => {
   sfx.unlock();
-  renderer.setZoom(renderer.camera.zoom + 0.25, undefined, undefined, world);
+  renderer.setZoom(renderer.camera.zoom + 0.2, undefined, undefined, world);
   updateZoomReadout();
 });
 document.getElementById('btn-zoom-reset').addEventListener('click', () => {
   sfx.unlock();
-  renderer.resetCamera();
+  renderer.resetCamera(world, true);
   updateZoomReadout();
 });
 
@@ -231,7 +230,9 @@ canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 canvas.addEventListener('pointerdown', (e) => {
   sfx.unlock();
   const rect = canvas.getBoundingClientRect();
-  activePointers.set(e.pointerId, { x: e.clientX - rect.left, y: e.clientY - rect.top });
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
+  activePointers.set(e.pointerId, { x: sx, y: sy });
 
   // Two-finger Pinch-to-Zoom & Pan! Cancel any single-finger grab/drag cleanly
   if (activePointers.size === 2) {
@@ -243,6 +244,7 @@ canvas.addEventListener('pointerdown', (e) => {
     };
     activePointerId = null;
     grabbedTarget = null;
+    isPanningCamera = false;
     linkStartAnchor = null;
     uiState.dragLine = null;
     canvas.setPointerCapture(e.pointerId);
@@ -257,10 +259,11 @@ canvas.addEventListener('pointerdown', (e) => {
   if (uiState.possessedHeroId) {
     const hero = getHeroById(uiState.possessedHeroId);
     if (hero) {
-      hero.aimX = pt.x;
+      const aimX = hero.chest.x + wrapDelta(wrapX(pt.x, world.worldW), hero.chest.x, world.worldW);
+      hero.aimX = aimX;
       hero.aimY = pt.y;
       const slot = e.button === 2 ? 2 : 1;
-      triggerPower(world, hero, slot, pt.x, pt.y);
+      triggerPower(world, hero, slot, aimX, pt.y);
       return;
     } else {
       exitPlayAs();
@@ -271,6 +274,7 @@ canvas.addEventListener('pointerdown', (e) => {
   canvas.setPointerCapture(e.pointerId);
   dragStartWorld = { ...pt };
   dragMoved = false;
+  isPanningCamera = false;
 
   const tool = uiState.tool;
 
@@ -316,17 +320,22 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (tool === 'blast') {
-    world.explode(pt.x, pt.y, 210, 26, 48, 'KABOOM!');
+    world.explode(wrapX(pt.x, world.worldW), pt.y, 210, 26, 48, 'KABOOM!');
     return;
   }
   if (tool === 'power') {
     let hero = getHeroById(uiState.selectedHeroId);
     if (!hero && world.heroes.length > 0) {
-      hero = world.heroes.reduce((a, b) => dist(pt.x, pt.y, a.x, a.y) < dist(pt.x, pt.y, b.x, b.y) ? a : b);
+      const wwx = wrapX(pt.x, world.worldW);
+      hero = world.heroes.reduce((a, b) =>
+        Math.hypot(wrapDelta(a.x, wwx, world.worldW), a.y - pt.y) <
+        Math.hypot(wrapDelta(b.x, wwx, world.worldW), b.y - pt.y) ? a : b
+      );
       selectHero(hero.id);
     }
     if (hero) {
-      uiState.dragLine = { x1: hero.chest.x, y1: hero.chest.y, x2: pt.x, y2: pt.y, color: '#38bdf8' };
+      const hx = hero.chest.x + renderer._wrapShift(hero.chest.x, world);
+      uiState.dragLine = { x1: hx, y1: hero.chest.y, x2: pt.x, y2: pt.y, color: '#38bdf8' };
     }
     return;
   }
@@ -339,7 +348,7 @@ canvas.addEventListener('pointerdown', (e) => {
     return;
   }
 
-  // Default: GRAB & FLING (God-Hand!)
+  // Default: GRAB & FLING — or 1-finger PAN if dragging empty sky/city!
   const hHit = findHeroAt(pt.x, pt.y, 48);
   if (hHit) {
     grabbedTarget = { type: 'hero', hero: hHit.hero, nodeIdx: hHit.nodeIdx };
@@ -351,13 +360,21 @@ canvas.addEventListener('pointerdown', (e) => {
     grabbedTarget = { type: 'prop', prop: pHit };
     return;
   }
+  // Empty background touch -> smooth 1-finger infinite cityscape panning!
   selectHero(null);
+  isPanningCamera = true;
+  lastPanScreen = { x: sx, y: sy };
+  panVelScreen = { vx: 0, vy: 0 };
+  renderer.camera.vx = 0;
+  renderer.camera.vy = 0;
 });
 
 canvas.addEventListener('pointermove', (e) => {
   const rect = canvas.getBoundingClientRect();
+  const sx = e.clientX - rect.left;
+  const sy = e.clientY - rect.top;
   if (activePointers.has(e.pointerId)) {
-    activePointers.set(e.pointerId, { x: e.clientX - rect.left, y: e.clientY - rect.top });
+    activePointers.set(e.pointerId, { x: sx, y: sy });
   }
 
   // Handle two-finger pinch zoom + pan
@@ -367,10 +384,20 @@ canvas.addEventListener('pointermove', (e) => {
     const newMx = (pts[0].x + pts[1].x) * 0.5;
     const newMy = (pts[0].y + pts[1].y) * 0.5;
     const ratio = newDist / pinchState.dist;
-    renderer.panBy(newMx - pinchState.mx, newMy - pinchState.my, world);
+    renderer.panByScreen(newMx - pinchState.mx, newMy - pinchState.my, world);
     renderer.setZoom(renderer.camera.zoom * ratio, newMx, newMy, world);
     updateZoomReadout();
     pinchState = { dist: newDist, mx: newMx, my: newMy };
+    return;
+  }
+
+  // Handle 1-finger smooth cityscape panning!
+  if (isPanningCamera && e.pointerId === activePointerId && lastPanScreen) {
+    const ddx = sx - lastPanScreen.x;
+    const ddy = sy - lastPanScreen.y;
+    renderer.panByScreen(ddx, ddy, world);
+    panVelScreen = { vx: panVelScreen.vx * 0.4 + ddx * 0.6, vy: panVelScreen.vy * 0.4 + ddy * 0.6 };
+    lastPanScreen = { x: sx, y: sy };
     return;
   }
 
@@ -380,7 +407,10 @@ canvas.addEventListener('pointermove', (e) => {
 
   if (uiState.possessedHeroId) {
     const hero = getHeroById(uiState.possessedHeroId);
-    if (hero) { hero.aimX = pt.x; hero.aimY = pt.y; }
+    if (hero) {
+      hero.aimX = hero.chest.x + wrapDelta(wrapX(pt.x, world.worldW), hero.chest.x, world.worldW);
+      hero.aimY = pt.y;
+    }
     return;
   }
 
@@ -393,7 +423,10 @@ canvas.addEventListener('pointermove', (e) => {
     uiState.dragLine.y2 = pt.y;
     if (uiState.tool === 'power') {
       const h = getHeroById(uiState.selectedHeroId);
-      if (h) { uiState.dragLine.x1 = h.chest.x; uiState.dragLine.y1 = h.chest.y; }
+      if (h) {
+        uiState.dragLine.x1 = h.chest.x + renderer._wrapShift(h.chest.x, world);
+        uiState.dragLine.y1 = h.chest.y;
+      }
     }
   }
 });
@@ -406,14 +439,24 @@ function handlePointerEnd(e) {
   const pt = getCanvasPoint(e);
   activePointerId = null;
 
+  if (isPanningCamera) {
+    renderer.setPanVelocity(panVelScreen.vx, panVelScreen.vy);
+    isPanningCamera = false;
+    lastPanScreen = null;
+    return;
+  }
+
   if (uiState.tool === 'power') {
     const h = getHeroById(uiState.selectedHeroId);
-    if (h) triggerPower(world, h, e.button === 2 ? 2 : 1, pt.x, pt.y);
+    if (h) {
+      const aimX = h.chest.x + wrapDelta(wrapX(pt.x, world.worldW), h.chest.x, world.worldW);
+      triggerPower(world, h, e.button === 2 ? 2 : 1, aimX, pt.y);
+    }
   } else if (uiState.tool === 'weld' && linkStartAnchor) {
     const endAnchor = makeAnchorAt(pt.x, pt.y);
     if (dist(dragStartWorld.x, dragStartWorld.y, pt.x, pt.y) > 16) {
       world.addWeld(linkStartAnchor, endAnchor);
-      world.spawnPopup(pt.x, pt.y - 20, 'WELDED!', '#facc15', 0.9);
+      world.spawnPopup(wrapX(pt.x, world.worldW), pt.y - 20, 'WELDED!', '#facc15', 0.9);
     }
   } else if (uiState.tool === 'rope' && linkStartAnchor) {
     const endAnchor = makeAnchorAt(pt.x, pt.y);
@@ -422,7 +465,6 @@ function handlePointerEnd(e) {
       sfx.thwip();
     }
   } else if (uiState.tool === 'grab' && grabbedTarget && !dragMoved) {
-    // Quick tap on rocket thruster toggles it ON/OFF!
     if (grabbedTarget.type === 'prop' && grabbedTarget.prop.material === 'thruster') {
       grabbedTarget.prop.thrusterOn = !grabbedTarget.prop.thrusterOn;
       sfx.pop();
@@ -437,22 +479,21 @@ function handlePointerEnd(e) {
 canvas.addEventListener('pointerup', handlePointerEnd);
 canvas.addEventListener('pointercancel', handlePointerEnd);
 
-// Apply smooth spring drag force each physics frame when grabbing
+// Apply smooth spring drag force each physics frame when grabbing (circular wrap-safe!)
 function applyGrabForce() {
   if (!grabbedTarget || activePointerId === null) return;
   const dvx = clamp(pointerWorld.x - prevPointerWorld.x, -30, 30);
   const dvy = clamp(pointerWorld.y - prevPointerWorld.y, -30, 30);
+  const targetWX = wrapX(pointerWorld.x, world.worldW);
 
   if (grabbedTarget.type === 'hero') {
     const h = grabbedTarget.hero;
     const node = h.nodes[grabbedTarget.nodeIdx] || h.chest;
+    const dx = wrapDelta(targetWX, node.x, world.worldW);
+    const dy = pointerWorld.y - node.y;
     if (h.frozen) {
-      const dx = pointerWorld.x - node.x;
-      const dy = pointerWorld.y - node.y;
       for (const n of h.nodes) { n.x += dx; n.y += dy; n.ox = n.x; n.oy = n.y; }
     } else {
-      const dx = pointerWorld.x - node.x;
-      const dy = pointerWorld.y - node.y;
       node.x += dx * 0.42;
       node.y += dy * 0.42;
       node.setVel(clamp(dx * 0.34 + dvx * 0.55, -34, 34), clamp(dy * 0.34 + dvy * 0.55, -34, 34));
@@ -461,12 +502,12 @@ function applyGrabForce() {
   } else if (grabbedTarget.type === 'prop') {
     const p = grabbedTarget.prop;
     if (p.dead) { grabbedTarget = null; return; }
+    const dx = wrapDelta(targetWX, p.x, world.worldW);
+    const dy = pointerWorld.y - p.y;
     if (p.frozen || p.isStaticLike) {
-      p.x = pointerWorld.x;
+      p.x = targetWX;
       p.y = pointerWorld.y;
     } else {
-      const dx = pointerWorld.x - p.x;
-      const dy = pointerWorld.y - p.y;
       p.vx = clamp(dx * 0.32 + dvx * 0.65, -38, 38);
       p.vy = clamp(dy * 0.32 + dvy * 0.65, -38, 38);
       p.va *= 0.85;
@@ -583,7 +624,7 @@ document.getElementById('btn-fight').addEventListener('click', () => {
   document.getElementById('btn-fight').classList.toggle('active', world.fightMode);
   if (world.fightMode) {
     sfx.thunder();
-    world.spawnPopup(world.worldW * 0.5, 220, 'FIGHT!', '#ef4444', 1.45);
+    world.spawnPopup(renderer.camera.cx, 220, 'FIGHT!', '#ef4444', 1.45);
   }
 });
 document.getElementById('btn-slowmo').addEventListener('click', () => { sfx.unlock(); toggleSlowMo(); });
@@ -592,7 +633,7 @@ document.getElementById('btn-zerog').addEventListener('click', () => {
   sfx.unlock();
   world.zeroG = !world.zeroG;
   document.getElementById('btn-zerog').classList.toggle('active', world.zeroG);
-  world.spawnPopup(world.worldW * 0.5, 220, world.zeroG ? 'ZERO-G!' : 'GRAVITY ON!', '#38bdf8', 1.2);
+  world.spawnPopup(renderer.camera.cx, 220, world.zeroG ? 'ZERO-G!' : 'GRAVITY ON!', '#38bdf8', 1.2);
 });
 document.getElementById('btn-mute').addEventListener('click', () => {
   sfx.setMuted(!sfx.muted);
@@ -604,10 +645,9 @@ document.getElementById('btn-reset').addEventListener('click', () => {
   sfx.unlock();
   exitPlayAs();
   challenges.stop();
-  syncWorldAspect();
-  renderer.resetCamera();
-  updateZoomReadout();
   loadArena(world, world.arenaId, true);
+  renderer.resetCamera(world);
+  updateZoomReadout();
   selectHero(null);
   world.fightMode = false;
   document.getElementById('btn-fight').classList.remove('active');
@@ -642,13 +682,12 @@ for (const a of ARENAS) {
     sfx.unlock();
     exitPlayAs();
     challenges.stop();
-    syncWorldAspect();
-    renderer.resetCamera();
-    updateZoomReadout();
     loadArena(world, a.id, true);
+    renderer.resetCamera(world);
+    updateZoomReadout();
     world.fightMode = false;
     document.getElementById('btn-fight').classList.remove('active');
-    world.spawnPopup(world.worldW * 0.5, 220, a.name.toUpperCase() + '!', '#facc15', 1.3);
+    world.spawnPopup(renderer.camera.cx, 220, a.name.toUpperCase() + '!', '#facc15', 1.3);
     arenaMenu.classList.add('hidden');
   });
   arenaMenu.appendChild(b);
@@ -670,9 +709,6 @@ for (const ch of CHALLENGE_OPTS) {
   b.addEventListener('click', () => {
     sfx.unlock();
     exitPlayAs();
-    syncWorldAspect();
-    renderer.resetCamera();
-    updateZoomReadout();
     if (ch.id === 'stop') {
       challenges.stop();
       loadArena(world, world.arenaId, true);
@@ -680,6 +716,8 @@ for (const ch of CHALLENGE_OPTS) {
     } else {
       challenges.start(ch.id);
     }
+    renderer.resetCamera(world);
+    updateZoomReadout();
     document.getElementById('btn-fight').classList.toggle('active', world.fightMode);
     challengeMenu.classList.add('hidden');
   });
@@ -688,7 +726,7 @@ for (const ch of CHALLENGE_OPTS) {
 
 // ---------- BOTTOM DOCK (HEROES / TOOLS / PROPS) ----------
 const TOOLS = [
-  { id: 'grab', icon: '✋', name: 'Grab & Fling', tip: 'Drag & throw anyone' },
+  { id: 'grab', icon: '✋', name: 'Scroll & Grab', tip: 'Drag sky to scroll city • Pinch to zoom • Drag heroes!' },
   { id: 'power', icon: '⚡', name: 'Aim Power', tip: 'Tap/drag to fire power' },
   { id: 'weld', icon: '🔗', name: 'Weld / Pin', tip: 'Drag A → B to weld' },
   { id: 'rope', icon: '🕸️', name: 'Rope / Web', tip: 'Drag A → B to tie' },
@@ -748,7 +786,6 @@ function renderDockContent() {
   strip.innerHTML = '';
 
   if (uiState.activeTab === 'heroes') {
-    // Prominent Hero Forge Button!
     const forgeCard = document.createElement('button');
     forgeCard.className = 'dock-card forge-cta';
     forgeCard.innerHTML = `<div class="dc-icon">✨</div><div class="dc-name">HERO FORGE</div><div class="dc-sub">Build Your Own!</div>`;
@@ -770,8 +807,7 @@ function renderDockContent() {
       card.addEventListener('click', () => {
         sfx.unlock();
         if (uiState.tool === 'spawnHero' && uiState.spawnHeroId === h.id) {
-          // Second tap immediately drops hero in arena center!
-          const spawned = world.addHero(h, world.worldW * 0.5 + (Math.random() - 0.5) * 260, 260);
+          const spawned = world.addHero(h, renderer.camera.cx + (Math.random() - 0.5) * 200, 240);
           selectHero(spawned.id);
         } else {
           uiState.spawnHeroId = h.id;
@@ -784,7 +820,7 @@ function renderDockContent() {
     for (const t of TOOLS) {
       const card = document.createElement('button');
       card.className = `dock-card ${uiState.tool === t.id ? 'active' : ''}`;
-      card.innerHTML = `<div class="dc-icon">${t.icon}</div><div class="dc-name">${t.name}</div><div class="dc-sub">${t.tip}</div>`;
+      card.innerHTML = `<div class="dc-icon">${t.icon}</div><div class="dc-name">${t.name}</div><div class="dc-sub">${t.tip.split('•')[0].trim()}</div>`;
       card.addEventListener('click', () => { sfx.unlock(); setTool(t.id); });
       strip.appendChild(card);
     }
@@ -797,7 +833,7 @@ function renderDockContent() {
       card.addEventListener('click', () => {
         sfx.unlock();
         if (uiState.tool === 'spawnProp' && uiState.spawnPropId === p.id) {
-          world.addProp(p, world.worldW * 0.5 + (Math.random() - 0.5) * 220, 260);
+          world.addProp(p, renderer.camera.cx + (Math.random() - 0.5) * 180, 240);
           sfx.pop();
         } else {
           uiState.spawnPropId = p.id;
@@ -892,12 +928,11 @@ function renderChallengeHud() {
 // ---------- BOOT & MAIN LOOP ----------
 renderDockContent();
 resizeCanvas();
-syncWorldAspect();
 loadArena(world, 'city', true);
+renderer.resetCamera(world);
 updateZoomReadout();
 
-// Expose tiny debug hook for automated QA
-window.__JESSE_SANDBOX__ = { world, uiState, challenges, loadArena, enterPlayAs, exitPlayAs, triggerPower };
+window.__JESSE_SANDBOX__ = { world, renderer, uiState, challenges, loadArena, enterPlayAs, exitPlayAs, triggerPower };
 
 let lastTime = performance.now();
 function loop(now) {
@@ -908,6 +943,7 @@ function loop(now) {
   applyGrabForce();
   applyPossessedControl();
   world.step(dt);
+  renderer.stepCamera(world, getHeroById(uiState.possessedHeroId));
 
   const rect = canvas.getBoundingClientRect();
   renderer.render(ctx, rect.width, rect.height, world, uiState);

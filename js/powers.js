@@ -1,6 +1,6 @@
 // All 12 Superhero Powers + Autonomous Superhero Team AI
 import { POWERS, PROP_CATALOG } from './presets.js';
-import { dist, clamp } from './physics.js';
+import { dist, clamp } from './physics.js?v=5';
 
 function pointToSegmentDist(px, py, x1, y1, x2, y2) {
   const dx = x2 - x1, dy = y2 - y1;
