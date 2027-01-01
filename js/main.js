@@ -1,14 +1,14 @@
 // Jesse's Sandbox — Main Game Controller (Circular Infinite Cityscape, Pinch/Pan/Zoom, Touch + Desktop)
 import { SoundEngine } from './audio.js';
-import { PhysicsWorld, dist, clamp, wrapX, wrapDelta } from './physics.js?v=6';
+import { PhysicsWorld, dist, clamp, wrapX, wrapDelta } from './physics.js?v=7';
 import {
   STARTER_HEROES, PROP_CATALOG, POWERS,
   loadCustomHeroes, saveCustomHeroes
 } from './presets.js';
-import { triggerPower, updateTeamAI } from './powers.js?v=6';
-import { ARENAS, loadArena, ChallengeManager } from './arenas.js?v=6';
-import { ComicRenderer } from './renderer.js?v=6';
-import { HeroForge } from './forge.js?v=6';
+import { triggerPower, updateTeamAI } from './powers.js?v=7';
+import { ARENAS, loadArena, ChallengeManager } from './arenas.js?v=7';
+import { ComicRenderer } from './renderer.js?v=7';
+import { HeroForge } from './forge.js?v=7';
 
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
@@ -562,6 +562,7 @@ function applyGrabForce() {
 
   if (grabbedTarget.type === 'hero') {
     const h = grabbedTarget.hero;
+    if (h.dead) { grabbedTarget = null; return; }
     const node = h.nodes[grabbedTarget.nodeIdx] || h.chest;
     const dx = wrapDelta(targetWX, node.x, world.worldW);
     const dy = pointerWorld.y - node.y;
@@ -610,7 +611,11 @@ window.addEventListener('keyup', (e) => keys.delete(e.code));
 function applyPossessedControl() {
   if (!uiState.possessedHeroId) return;
   const hero = getHeroById(uiState.possessedHeroId);
-  if (!hero) { exitPlayAs(); return; }
+  if (!hero) {
+    exitPlayAs();
+    world.spawnPopup(renderer.camera.cx, renderer.camera.cy - 60, 'RESPAWN FROM DOCK!', '#facc15', 1.15);
+    return;
+  }
 
   let mx = joy.active ? joy.dx : 0;
   let my = joy.active ? joy.dy : 0;
@@ -1025,6 +1030,9 @@ function loop(now) {
     }
   }
   world.step(dt);
+  if (uiState.selectedHeroId && !getHeroById(uiState.selectedHeroId)) {
+    selectHero(null);
+  }
   renderer.stepCamera(world, getHeroById(uiState.possessedHeroId));
 
   const rect = canvas.getBoundingClientRect();

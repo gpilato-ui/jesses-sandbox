@@ -3,7 +3,7 @@ import {
   POWER_LIST, MASK_STYLES, EMBLEM_STYLES, BACK_GEAR,
   COMIC_SWATCHES, randomHeroName
 } from './presets.js';
-import { renderHeroPreview } from './renderer.js?v=6';
+import { renderHeroPreview } from './renderer.js?v=7';
 
 export class HeroForge {
   constructor(dialogEl, onSave) {

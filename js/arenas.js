@@ -264,14 +264,23 @@ export class ChallengeManager {
     if (!this.active) return;
     if (hero.team === 'villain') {
       this.score += hero.isBoss ? 10 : 1;
-      hero.dead = true;
-      this.world.explode(hero.chest.x, hero.chest.y, 140, 16, 0, hero.isBoss ? 'BOSS DEFEATED!' : 'BOT SMASHED!');
       if (this.active === 'boss' && hero.isBoss) {
-        this.banner = 'VICTORY! MEGA MECH DEFEATED!';
+        this.banner = 'VICTORY! MEGA MECH SHATTERED!';
         this.bannerTimer = 4.0;
       }
-      this.onUpdateUI();
     }
+    if (this.active === 'brawl') {
+      const heroesLeft = this.world.heroes.filter(h => h.team === 'hero' && !h.dead).length;
+      const villainsLeft = this.world.heroes.filter(h => h.team === 'villain' && !h.dead).length;
+      if (villainsLeft === 0 && heroesLeft > 0) {
+        this.banner = '🦸 HEROES WIN!';
+        this.bannerTimer = 3.5;
+      } else if (heroesLeft === 0 && villainsLeft > 0) {
+        this.banner = '😈 VILLAINS WIN!';
+        this.bannerTimer = 3.5;
+      }
+    }
+    this.onUpdateUI();
   }
 
   _handlePropDestroyed() {

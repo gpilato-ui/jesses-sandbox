@@ -1,7 +1,7 @@
 // Cinematic Realistic 2.5D Renderer for JESSE'S SANDBOX
 // Procedural surface textures, circular infinite parallax cityscape, smooth 35%-240% camera pan/zoom,
 // volumetric directional lighting, anatomical hero sculpting, rim highlights, and realistic fire/smoke FX.
-import { wrapX, wrapDelta } from './physics.js?v=6';
+import { wrapX, wrapDelta } from './physics.js?v=7';
 
 const EDGE_SHADOW = 'rgba(7, 11, 20, 0.58)';
 
@@ -284,6 +284,7 @@ export class ComicRenderer {
 
     // 7. Cinematic Movie-Grade Anatomical Superheroes (wrapped seamlessly!)
     for (const h of world.heroes) {
+      if (h.dead) continue;
       const sx = this._wrapShift(h.chest.x, world);
       ctx.save();
       ctx.translate(sx, 0);
@@ -332,6 +333,7 @@ export class ComicRenderer {
   _drawContactShadows(ctx, world) {
     ctx.save();
     for (const h of world.heroes) {
+      if (h.dead) continue;
       const s = h.renderScale || h.scale;
       const sx = this._wrapShift(h.chest.x, world);
       const px = h.pelvis.x + sx;
@@ -827,6 +829,100 @@ export class ComicRenderer {
     ctx.save();
     ctx.translate(p.x, p.y);
     ctx.rotate(p.angle);
+
+    if (p.material === 'heropart' && p.partData) {
+      const d = p.partData;
+      const s = d.scale || 1;
+      if (p.partLife > 0 && p.partLife < 3) {
+        ctx.globalAlpha = Math.max(0, p.partLife / 3);
+      }
+      const isArmored = d.mask === 'iron' || d.mask === 'bot' || d.mask === 'winged';
+      const isBrute = d.mask === 'brute';
+      const isSymbiote = d.mask === 'symbiote';
+      const suitPat = isArmored ? tex.brushed : (isBrute || isSymbiote ? null : tex.kevlar);
+
+      if (d.partType === 'head') {
+        drawRealisticHead(ctx, d.mask, 16.5 * s, d.primaryColor, d.secondaryColor, d.accentColor, d.facing || 1, tex);
+      } else if (d.partType === 'torso') {
+        drawRealisticTorso(ctx, s, d.primaryColor, d.secondaryColor, d.accentColor, d.emblem, d.mask, isArmored, isBrute, isSymbiote, suitPat);
+      } else if (d.partType === 'arm') {
+        drawRealisticLimb(
+          ctx,
+          { x: -p.w * 0.42, y: 0 },
+          { x: p.w * 0.42, y: 0 },
+          9.4 * s,
+          7.6 * s,
+          d.secondaryColor,
+          isArmored,
+          isSymbiote,
+          suitPat,
+          'glove',
+          d.facing || 1,
+          d.accentColor
+        );
+      } else if (d.partType === 'leg') {
+        drawRealisticLimb(
+          ctx,
+          { x: -p.w * 0.44, y: 0 },
+          { x: p.w * 0.44, y: 0 },
+          10.8 * s,
+          8.4 * s,
+          d.primaryColor,
+          isArmored,
+          isSymbiote,
+          suitPat,
+          'boot',
+          d.facing || 1
+        );
+      } else if (d.partType === 'belt') {
+        const bg = ctx.createLinearGradient(-p.w * 0.5, -p.h * 0.5, p.w * 0.5, p.h * 0.5);
+        bg.addColorStop(0, shade(d.secondaryColor, 0.25));
+        bg.addColorStop(0.55, d.secondaryColor);
+        bg.addColorStop(1, shade(d.secondaryColor, -0.5));
+        ctx.fillStyle = bg;
+        ctx.beginPath(); ctx.roundRect(-p.w * 0.5, -p.h * 0.42, p.w, p.h * 0.84, 5 * s); ctx.fill();
+        ctx.fillStyle = d.accentColor;
+        ctx.beginPath(); ctx.roundRect(-6 * s, -5 * s, 12 * s, 10 * s, 2.5 * s); ctx.fill();
+        ctx.strokeStyle = EDGE_SHADOW; ctx.lineWidth = 1.4;
+        ctx.strokeRect(-p.w * 0.5, -p.h * 0.42, p.w, p.h * 0.84);
+      } else if (d.partType === 'gear') {
+        if (d.backGear === 'jetpack') {
+          const jg = ctx.createLinearGradient(-p.w * 0.4, -p.h * 0.5, p.w * 0.4, p.h * 0.5);
+          jg.addColorStop(0, shade(d.secondaryColor, 0.35));
+          jg.addColorStop(1, shade(d.secondaryColor, -0.5));
+          ctx.fillStyle = jg;
+          ctx.beginPath(); ctx.roundRect(-p.w * 0.42, -p.h * 0.48, p.w * 0.84, p.h * 0.96, 5); ctx.fill();
+          ctx.fillStyle = d.accentColor;
+          ctx.fillRect(-p.w * 0.25, p.h * 0.22, p.w * 0.5, 4);
+        } else if (d.backGear === 'wings') {
+          const wg = ctx.createLinearGradient(-p.w * 0.5, -p.h * 0.5, p.w * 0.5, p.h * 0.5);
+          wg.addColorStop(0, shade(d.accentColor, 0.35));
+          wg.addColorStop(1, shade(d.secondaryColor, -0.3));
+          ctx.fillStyle = wg;
+          ctx.beginPath();
+          ctx.moveTo(-p.w * 0.5, 0);
+          ctx.lineTo(p.w * 0.45, -p.h * 0.5);
+          ctx.lineTo(p.w * 0.25, p.h * 0.45);
+          ctx.closePath();
+          ctx.fill();
+        } else {
+          // Flowing cape piece
+          const cg = ctx.createLinearGradient(-p.w * 0.5, -p.h * 0.5, p.w * 0.5, p.h * 0.5);
+          cg.addColorStop(0, shade(d.secondaryColor, 0.2));
+          cg.addColorStop(1, shade(d.secondaryColor, -0.5));
+          ctx.fillStyle = cg;
+          ctx.beginPath();
+          ctx.moveTo(-p.w * 0.48, -p.h * 0.35);
+          ctx.quadraticCurveTo(0, -p.h * 0.55, p.w * 0.48, -p.h * 0.15);
+          ctx.lineTo(p.w * 0.35, p.h * 0.45);
+          ctx.quadraticCurveTo(-p.w * 0.1, p.h * 0.2, -p.w * 0.48, p.h * 0.38);
+          ctx.closePath();
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+      return;
+    }
 
     if (p.material === 'glass') {
       // Photoreal tempered skyscraper glass pane with specular sky reflection

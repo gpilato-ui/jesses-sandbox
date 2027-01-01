@@ -195,18 +195,17 @@ export class Hero {
   }
 
   takeDamage(amount, world) {
-    if (this.frozen || amount <= 0) return;
+    if (this.dead || this.frozen || amount <= 0) return;
     if (this.shieldGuardTimer > 0) {
       amount *= 0.2;
       world.sfx.clang();
     }
     this.hp = Math.max(0, this.hp - amount);
     this.hitFlash = 0.16;
-    if (this.hp <= 0 && this.koTimer <= 0) {
-      this.koTimer = 3.5;
-      this.ragdollTimer = 3.5;
-      world.spawnPopup(this.head.x, this.head.y - 24, 'K.O.!', '#facc15', 1.3);
-      world.spawnParticles(this.chest.x, this.chest.y, '#facc15', 16, 8);
+    if (this.hp <= 0) {
+      this.dead = true;
+      this.koTimer = 999;
+      world.shatterHero(this);
       if (world.onHeroKO) world.onHeroKO(this);
     }
   }
@@ -252,11 +251,14 @@ export class Prop {
     this.portalCooldown = 0;
     this.dead = false;
 
-    // Special hero weapon tracking
+    // Special hero weapon / shattered piece tracking
     this.ownerHeroId = null;
     this.returning = false;
     this.ricochetsLeft = 0;
     this.lightningCharged = false;
+    this.partData = spec.partData || null;
+    this.partLife = spec.partLife || 0;
+    this.maxPartLife = spec.partLife || 0;
     this.carColor = ['#facc15', '#ef4444', '#3b82f6', '#10b981', '#f97316'][Math.floor(Math.random() * 5)];
   }
 
@@ -473,6 +475,119 @@ export class PhysicsWorld {
     this.spawnPopup(target.x, target.y - 26, 'CRACK!', '#67e8f9', 1.05);
   }
 
+  shatterHero(hero) {
+    const cx = hero.chest.x;
+    const cy = hero.chest.y;
+    const s = hero.renderScale || hero.scale || 1;
+    const cfg = hero.config || {};
+    const prim = cfg.primaryColor || '#e11d48';
+    const sec = cfg.secondaryColor || '#1d4ed8';
+    const acc = cfg.accentColor || '#facc15';
+    const baseVx = clamp(hero.chest.vx, -18, 18);
+    const baseVy = clamp(hero.chest.vy, -18, 18);
+
+    // Cap total shattered hero pieces to keep 60fps smooth on iPad
+    const existingParts = this.props.filter(p => !p.dead && p.material === 'heropart');
+    if (existingParts.length > 52) {
+      for (let i = 0; i < existingParts.length - 44; i++) {
+        existingParts[i].dead = true;
+      }
+    }
+
+    const baseData = {
+      scale: s,
+      primaryColor: prim,
+      secondaryColor: sec,
+      accentColor: acc,
+      mask: cfg.mask || 'spider',
+      emblem: cfg.emblem || 'none',
+      backGear: cfg.backGear || 'none',
+      facing: hero.facing || 1
+    };
+
+    const spawnPart = (partType, px, py, w, h, opts = {}) => {
+      const spec = {
+        id: `heropart-${partType}`,
+        material: 'heropart',
+        w,
+        h,
+        isCircle: !!opts.isCircle,
+        radius: opts.radius || Math.min(w, h) * 0.5,
+        mass: opts.mass || 1.25,
+        hp: 36,
+        partLife: 28,
+        partData: { ...baseData, partType, side: opts.side || 1 }
+      };
+      const p = this.addProp(spec, px, py);
+      const dx = px - cx;
+      const dy = py - cy;
+      const d = Math.hypot(dx, dy) || 1;
+      const burst = (opts.burst || 13) * (0.85 + Math.random() * 0.55);
+      p.vx = clamp(baseVx * 0.7 + (dx / d) * burst + (Math.random() - 0.5) * 9, -32, 32);
+      p.vy = clamp(baseVy * 0.5 + (dy / d) * burst - (6 + Math.random() * 7), -30, 26);
+      p.angle = opts.angle || (Math.random() - 0.5) * 0.9;
+      p.va = (Math.random() < 0.5 ? -1 : 1) * (0.14 + Math.random() * 0.24);
+      return p;
+    };
+
+    const mid = (a, b) => ({ x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, ang: Math.atan2(b.y - a.y, b.x - a.x) });
+    const lArm = mid(hero.nodes[4], hero.nodes[5]);
+    const rArm = mid(hero.nodes[6], hero.nodes[7]);
+    const lLeg = mid(hero.nodes[8], hero.nodes[9]);
+    const rLeg = mid(hero.nodes[10], hero.nodes[11]);
+
+    // 1. Helmet / Head
+    spawnPart('head', hero.head.x, hero.head.y, 34 * s, 34 * s, { isCircle: true, radius: 17 * s, mass: 1.15, burst: 16 });
+    // 2. Armored Chestplate / Torso with Emblem
+    spawnPart('torso', hero.chest.x, hero.chest.y, 38 * s, 40 * s, { mass: 1.6, burst: 10 });
+    // 3. Utility Belt / Pelvis
+    spawnPart('belt', hero.pelvis.x, hero.pelvis.y, 30 * s, 18 * s, { mass: 1.1, burst: 11 });
+    // 4-5. Left & Right Gauntleted Arms
+    spawnPart('arm', lArm.x, lArm.y, 36 * s, 16 * s, { mass: 0.9, burst: 15, angle: lArm.ang, side: -1 });
+    spawnPart('arm', rArm.x, rArm.y, 36 * s, 16 * s, { mass: 0.9, burst: 15, angle: rArm.ang, side: 1 });
+    // 6-7. Left & Right Booted Legs
+    spawnPart('leg', lLeg.x, lLeg.y, 40 * s, 18 * s, { mass: 1.1, burst: 14, angle: lLeg.ang, side: -1 });
+    spawnPart('leg', rLeg.x, rLeg.y, 40 * s, 18 * s, { mass: 1.1, burst: 14, angle: rLeg.ang, side: 1 });
+    // 8. Cape / Jetpack / Wings piece if equipped!
+    if (cfg.backGear && cfg.backGear !== 'none') {
+      spawnPart('gear', hero.neck.x - hero.facing * 12 * s, hero.chest.y, 32 * s, 26 * s, { mass: 0.75, burst: 14 });
+    }
+
+    // Epic comic superhero burst FX!
+    this.sfx.explode(hero.isBoss ? 1.35 : 0.92);
+    this.sfx.shatter();
+    this.addShake(hero.isBoss ? 22 : 13);
+    this.addHitStop(hero.isBoss ? 0.065 : 0.04);
+    this.speedLines = Math.max(this.speedLines, hero.isBoss ? 0.85 : 0.45);
+    this.spawnShockwave(cx, cy, hero.isBoss ? 260 : 165, acc);
+    this.spawnParticles(cx, cy, prim, 18, 12, 'shard');
+    this.spawnParticles(cx, cy, sec, 14, 11, 'shard');
+    this.spawnParticles(cx, cy, acc, 20, 14, 'glow');
+    this.spawnParticles(cx, cy, '#f97316', 14, 11, 'fire');
+    this.spawnParticles(cx, cy, '#1e293b', 10, 6, 'smoke');
+    this.spawnPopup(
+      cx,
+      hero.head.y - 26,
+      hero.isBoss ? 'BOSS SHATTERED!' : 'SHATTERED!',
+      acc,
+      hero.isBoss ? 1.55 : 1.35
+    );
+
+    // Subtle outward shockwave push on nearby props & heroes
+    const pushR = hero.isBoss ? 240 : 155;
+    for (const other of this.heroes) {
+      if (other.id === hero.id || other.dead || other.frozen) continue;
+      const dx = wrapDelta(other.chest.x, cx, this.worldW);
+      const dy = other.chest.y - cy;
+      const d = Math.hypot(dx, dy) || 1;
+      if (d < pushR) {
+        const f = 1 - d / pushR;
+        other.applyImpulseAll((dx / d) * 14 * f, (dy / d) * 10 * f - 4 * f);
+        if (hero.isBoss) other.takeDamage(25 * f, this);
+      }
+    }
+  }
+
   damageProp(p, amount) {
     if (p.dead || p.isStaticLike || p.material === 'hammer' || p.material === 'shield') return;
     if (p.iceTimer > 0 && amount > 8) {
@@ -482,7 +597,13 @@ export class PhysicsWorld {
     if (p.hp <= 0) {
       p.dead = true;
       if (this.onPropDestroyed) this.onPropDestroyed(p);
-      if (p.material === 'explosive') {
+      if (p.material === 'heropart') {
+        this.sfx.shatter();
+        const col = (p.partData && p.partData.accentColor) || '#facc15';
+        const prim = (p.partData && p.partData.primaryColor) || '#e11d48';
+        this.spawnParticles(p.x, p.y, prim, 10, 8, 'shard');
+        this.spawnParticles(p.x, p.y, col, 8, 7, 'glow');
+      } else if (p.material === 'explosive') {
         this.explode(p.x, p.y, 230, 28, 55, 'KABOOM!');
       } else if (p.material === 'glass') {
         this.sfx.shatter();
@@ -601,6 +722,20 @@ export class PhysicsWorld {
 
   // ---------- MAIN STEP ----------
   step(rawDt) {
+    // Always flush dead/shattered heroes immediately even during hitstop or pause
+    if (this.heroes.some(h => h.dead)) {
+      const aliveIds = new Set(this.heroes.filter(h => !h.dead).map(h => h.id));
+      this.heroes = this.heroes.filter(h => !h.dead);
+      this.ropes = this.ropes.filter(r =>
+        (r.a.type !== 'hero' || aliveIds.has(r.a.heroId)) &&
+        (r.b.type !== 'hero' || aliveIds.has(r.b.heroId))
+      );
+      this.welds = this.welds.filter(w =>
+        (w.a.type !== 'hero' || aliveIds.has(w.a.heroId)) &&
+        (w.b.type !== 'hero' || aliveIds.has(w.b.heroId))
+      );
+    }
+
     if (this.paused) return;
 
     // Decay screen FX even during hitstop
@@ -666,7 +801,19 @@ export class PhysicsWorld {
     this._stepProjectiles(dt, stepScale);
     this._stepFX(dt, stepScale);
 
-    // 9. Clean dead props
+    // 9. Clean dead heroes, detached ropes/welds, and dead props on the exact same frame
+    if (this.heroes.some(h => h.dead)) {
+      const aliveIds = new Set(this.heroes.filter(h => !h.dead).map(h => h.id));
+      this.heroes = this.heroes.filter(h => !h.dead);
+      this.ropes = this.ropes.filter(r =>
+        (r.a.type !== 'hero' || aliveIds.has(r.a.heroId)) &&
+        (r.b.type !== 'hero' || aliveIds.has(r.b.heroId))
+      );
+      this.welds = this.welds.filter(w =>
+        (w.a.type !== 'hero' || aliveIds.has(w.a.heroId)) &&
+        (w.b.type !== 'hero' || aliveIds.has(w.b.heroId))
+      );
+    }
     this.props = this.props.filter(p => !p.dead);
   }
 
@@ -708,19 +855,13 @@ export class PhysicsWorld {
 
   _stepHeroes(dt, stepScale, g) {
     for (const h of this.heroes) {
+      if (h.dead) continue;
       h.cd1 = Math.max(0, h.cd1 - dt);
       h.cd2 = Math.max(0, h.cd2 - dt);
       h.hitFlash = Math.max(0, h.hitFlash - dt);
       h.shieldGuardTimer = Math.max(0, h.shieldGuardTimer - dt);
       h.portalCooldown = Math.max(0, h.portalCooldown - dt);
       if (h.ragdollTimer > 0) h.ragdollTimer = Math.max(0, h.ragdollTimer - dt);
-      if (h.koTimer > 0) {
-        h.koTimer = Math.max(0, h.koTimer - dt);
-        if (h.koTimer <= 0 && !h.isBoss) {
-          // Auto-revive heroes in sandbox so fun never stops!
-          if (h.team !== 'villain' || !this.fightMode) h.revive();
-        }
-      }
       if (h.iceTimer > 0) {
         h.iceTimer = Math.max(0, h.iceTimer - dt);
         if (h.iceTimer <= 0) this.shatterIce(h);
@@ -796,15 +937,9 @@ export class PhysicsWorld {
         }
       }
 
-      // Sky Carrier Pit Respawn/KO check
+      // Sky Carrier Pit: falling off shatters the hero so they must be respawned
       if (this.hasOpenPit && h.chest.y > this.worldH + 220) {
-        if (h.team === 'villain' && this.fightMode) {
-          h.takeDamage(999, this);
-          h.dead = true;
-        } else {
-          h.teleportTo(this.worldW * 0.5 + (Math.random() - 0.5) * 300, 140, 0, -4);
-          this.spawnPopup(this.worldW * 0.5, 160, 'BACK IN ACTION!', '#38bdf8', 0.95);
-        }
+        h.takeDamage(9999, this);
       }
     }
     this.heroes = this.heroes.filter(h => !h.dead);
@@ -976,6 +1111,19 @@ export class PhysicsWorld {
       if (p.dead) continue;
       p.portalCooldown = Math.max(0, p.portalCooldown - dt);
       p.bounceAnim = Math.max(0, p.bounceAnim - dt * 5);
+
+      if (p.material === 'heropart' && p.partLife > 0) {
+        p.partLife -= dt;
+        if (p.partLife <= 0) {
+          p.dead = true;
+          continue;
+        }
+        const spd = Math.hypot(p.vx, p.vy);
+        if (spd > 8 && Math.random() < 0.35) {
+          const acc = (p.partData && p.partData.accentColor) || '#facc15';
+          this.spawnParticles(p.x, p.y, Math.random() < 0.65 ? acc : '#94a3b8', 1, 2.2, Math.random() < 0.65 ? 'glow' : 'smoke');
+        }
+      }
 
       if (p.iceTimer > 0) {
         p.iceTimer = Math.max(0, p.iceTimer - dt);
